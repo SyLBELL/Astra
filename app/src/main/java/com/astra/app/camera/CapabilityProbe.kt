@@ -3,7 +3,9 @@ package com.astra.app.camera
 import android.content.Context
 import android.graphics.ImageFormat
 import android.hardware.camera2.CameraManager
+import android.hardware.camera2.params.MandatoryStreamCombination
 import android.hardware.camera2.params.StreamConfigurationMap
+import androidx.annotation.RequiresApi
 import android.os.Build
 import android.hardware.camera2.CameraCharacteristics as CC
 
@@ -45,11 +47,8 @@ class CapabilityProbe(context: Context) {
             rawMax = sizes(ch.get(CC.SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION), ImageFormat.RAW_SENSOR)
         }
 
-        val combos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ch.get(CC.SCALER_MANDATORY_STREAM_COMBINATIONS)?.map { c ->
-                c.description + " => " + c.streamsInformation.joinToString(" + ") { Names.format(it.format) }
-            } ?: emptyList()
-        } else emptyList()
+        val combos: List<String> =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) mandatoryCombos(ch) else emptyList()
 
         val black = ch.get(CC.SENSOR_BLACK_LEVEL_PATTERN)?.let { p ->
             IntArray(4).also { p.copyTo(it, 0) }.toList()
@@ -92,6 +91,18 @@ class CapabilityProbe(context: Context) {
             mandatoryStreamCombinations = combos,
         )
         return report.copy(warnings = warningsFor(report))
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun mandatoryCombos(ch: CC): List<String> {
+        val arr: Array<MandatoryStreamCombination> =
+            ch.get(CC.SCALER_MANDATORY_STREAM_COMBINATIONS) ?: return emptyList()
+        val out = ArrayList<String>()
+        for (c in arr) {
+            val streams = c.streamsInformation.joinToString(" + ") { si -> Names.format(si.format) }
+            out.add(c.description.toString() + " => " + streams)
+        }
+        return out
     }
 
     private fun sizes(map: StreamConfigurationMap?, fmt: Int): List<SizeInfo> {
