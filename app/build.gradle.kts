@@ -11,7 +11,7 @@ android {
 
     defaultConfig {
         applicationId = "com.astra.app"
-        minSdk = 28          // Camera2 physical camera IDs + SessionConfiguration
+        minSdk = 29          // MediaStore.Downloads, mandatory stream combinations
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0-phase1"

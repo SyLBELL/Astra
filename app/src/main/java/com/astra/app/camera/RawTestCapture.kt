@@ -22,14 +22,13 @@ import android.os.HandlerThread
 import android.os.SystemClock
 import android.util.Size
 import android.view.Surface
+import com.astra.app.device.PublicStorage
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import java.io.File
-import java.io.FileOutputStream
 import java.util.concurrent.Executor
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -134,10 +133,11 @@ class RawTestCapture(private val context: Context) {
             val image = withTimeout(timeoutMs) { imageDeferred.await() }
             val wallMs = SystemClock.elapsedRealtime() - t0
 
-            val dir = File(context.getExternalFilesDir(null), "phase1").apply { mkdirs() }
-            val file = File(dir, "rawtest_cam${cameraId}_${exp / 1_000_000}ms_iso${isoC}_${System.currentTimeMillis()}.dng")
-            image.use { img ->
-                FileOutputStream(file).use { out -> DngCreator(ch, result).use { it.writeImage(out, img) } }
+            val name = "rawtest_cam${cameraId}_${exp / 1_000_000}ms_iso${isoC}_${System.currentTimeMillis()}.dng"
+            val saved = image.use { img ->
+                PublicStorage.saveToDownloads(context, name, "image/x-adobe-dng") { out ->
+                    DngCreator(ch, result).use { it.writeImage(out, img) }
+                }
             }
 
             val actualExp = result.get(CaptureResult.SENSOR_EXPOSURE_TIME)
@@ -158,8 +158,8 @@ class RawTestCapture(private val context: Context) {
                 actualIso = actualIso,
                 actualFrameDurationNs = result.get(CaptureResult.SENSOR_FRAME_DURATION),
                 captureWallTimeMs = wallMs,
-                dngPath = file.absolutePath,
-                dngBytes = file.length(),
+                dngPath = saved.path,
+                dngBytes = saved.bytes,
                 notes = notes,
             )
         } finally {

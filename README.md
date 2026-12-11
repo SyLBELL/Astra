@@ -11,7 +11,7 @@ then verifies RAW/DNG behaviour with a real manual capture.
 1. Grant camera permission. The app scans all cameras automatically.
 2. On the main camera card, run **Test RAW 1 s**, then **Test RAW <max>** with the phone on a table, lens covered.
 3. Tap **Export report**. Pull files:
-   `adb pull /sdcard/Android/data/com.astra.app/files/phase1/ .`
+   Files are saved in the phone's `Download/ASTRA/` folder (JSON report + DNGs). No adb needed.
 4. Open the DNG in RawTherapee/darktable/Lightroom to confirm it decodes.
 
 ## Phase 1 validation checklist

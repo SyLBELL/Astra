@@ -10,6 +10,7 @@ import com.astra.app.camera.FullReport
 import com.astra.app.camera.RawTestCapture
 import com.astra.app.camera.RawTestResult
 import com.astra.app.device.DeviceProfiles
+import com.astra.app.device.PublicStorage
 import com.astra.app.device.readDeviceInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,7 +20,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import java.io.File
 import java.time.Instant
 
 data class UiState(
@@ -84,10 +84,12 @@ class ProbeViewModel(app: Application) : AndroidViewModel(app) {
                 cameras = s.cameras,
                 rawTests = s.tests,
             )
-            val dir = File(getApplication<Application>().getExternalFilesDir(null), "phase1").apply { mkdirs() }
-            val file = File(dir, "astra_hardware_report_${System.currentTimeMillis()}.json")
-            runCatching { file.writeText(json.encodeToString(report)) }
-                .onSuccess { _state.update { it.copy(exportedPath = file.absolutePath) } }
+            val name = "astra_hardware_report_${System.currentTimeMillis()}.json"
+            runCatching {
+                val text = json.encodeToString(report)
+                PublicStorage.saveToDownloads(getApplication(), name, "application/json") { it.write(text.toByteArray()) }
+            }
+                .onSuccess { saved -> _state.update { it.copy(exportedPath = saved.path) } }
                 .onFailure { e -> _state.update { it.copy(error = "Export failed: ${e.message}") } }
         }
     }

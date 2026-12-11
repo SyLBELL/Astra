@@ -13,10 +13,10 @@ import com.astra.app.camera.Names
 object DeviceProfiles {
     const val INFINIX_GT30_PRO_MAIN_108MP = "INFINIX_GT30_PRO_MAIN_108MP"
 
-    /** Model strings are not verified yet: check Build.MODEL in the exported report and adjust. */
+    /** Build.MODEL on the reference unit is "Infinix X6873". */
     fun isInfinixGt30Pro(): Boolean =
         Build.MANUFACTURER.equals("INFINIX", ignoreCase = true) &&
-            listOf("GT 30 PRO", "GT30 PRO", "GT30PRO").any { Build.MODEL.contains(it, ignoreCase = true) }
+            listOf("X6873", "GT 30 PRO", "GT30 PRO", "GT30PRO").any { Build.MODEL.contains(it, ignoreCase = true) }
 
     /** Main = openable back camera, preferring RAW support, then the largest pixel array. */
     fun selectMainCamera(cams: List<CameraReport>): CameraReport? =
