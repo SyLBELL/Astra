@@ -3,19 +3,72 @@ package com.astra.app
 import android.app.Application
 import android.hardware.camera2.CameraMetadata
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.astra.app.camera.Advisor
+import com.astra.app.camera.Analysis
 import com.astra.app.camera.CameraEngine
+import com.astra.app.camera.CaptureFormat
 import com.astra.app.camera.CapabilityProbe
+import com.astra.app.camera.FrameReport
 import com.astra.app.camera.ManualSettings
 import com.astra.app.device.DeviceProfiles
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+enum class Mode { SHOOT, FOCUS, CHECK }
+
+data class FocusUi(
+    val stars: Int = 0,
+    val hfrPx: Float? = null,
+    /** Current star sharpness relative to the best seen since the last reset (0..1). */
+    val quality: Float = 0f,
+    val bestDiopters: Float? = null,
+    val history: List<Float> = emptyList(),
+    val sweeping: Boolean = false,
+    val message: String? = null,
+)
+
+data class CheckUi(
+    val running: Boolean = false,
+    val progress: String? = null,
+    val lines: List<String> = emptyList(),
+    val recExposureNs: Long? = null,
+    val recIso: Int? = null,
+)
+
+private class FocusSample(val d: Float, val energy: Float, val sharp: Float, val stars: Int)
 
 class CameraViewModel(app: Application) : AndroidViewModel(app) {
     val engine: CameraEngine
 
     private val _settings: MutableStateFlow<ManualSettings>
     val settings: StateFlow<ManualSettings>
+
+    private val _mode = MutableStateFlow(Mode.SHOOT)
+    val mode: StateFlow<Mode> = _mode.asStateFlow()
+    private val _locked = MutableStateFlow(false)
+    val locked: StateFlow<Boolean> = _locked.asStateFlow()
+    private val _format = MutableStateFlow(CaptureFormat.RAW)
+    val format: StateFlow<CaptureFormat> = _format.asStateFlow()
+    private val _focus = MutableStateFlow(FocusUi())
+    val focus: StateFlow<FocusUi> = _focus.asStateFlow()
+    private val _check = MutableStateFlow(CheckUi())
+    val check: StateFlow<CheckUi> = _check.asStateFlow()
+
+    private var showStars = false
+    private var zoomBeforeFocus = 1f
+    private var bestScore = 0f
+    private var bestDiopters = 0f
+    private val history = ArrayDeque<Float>()
+    private var sweepJob: Job? = null
+    private var checkJob: Job? = null
 
     init {
         val mainId = DeviceProfiles.selectMainCamera(CapabilityProbe(app).probeAll())?.cameraId ?: "0"
@@ -31,15 +84,217 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         )
         settings = _settings.asStateFlow()
         engine.update(_settings.value)
+        viewModelScope.launch { engine.analysis.collect { onAnalysis(it) } }
     }
 
-    fun update(change: (ManualSettings) -> ManualSettings) {
+    /** Changes are ignored while controls are locked, unless an automatic routine forces them. */
+    fun update(force: Boolean = false, change: (ManualSettings) -> ManualSettings) {
+        if (_locked.value && !force) return
         val next = change(_settings.value)
         _settings.value = next
         engine.update(next)
     }
 
+    fun toggleLock() { _locked.value = !_locked.value }
+
+    fun setStarOverlay(on: Boolean) {
+        showStars = on
+        engine.setStarDetection(on || _mode.value == Mode.FOCUS)
+    }
+
+    fun cycleFormat() {
+        if (!engine.state.value.jpegSupported) { _format.value = CaptureFormat.RAW; return }
+        _format.value = when (_format.value) {
+            CaptureFormat.RAW -> CaptureFormat.RAW_JPEG
+            CaptureFormat.RAW_JPEG -> CaptureFormat.JPEG
+            CaptureFormat.JPEG -> CaptureFormat.RAW
+        }
+    }
+
+    fun capture() {
+        val f = if (engine.state.value.jpegSupported) _format.value else CaptureFormat.RAW
+        engine.captureUser(f)
+    }
+
+    fun setMode(m: Mode) {
+        val old = _mode.value
+        if (m == old) return
+        if (old == Mode.FOCUS) {
+            sweepJob?.cancel()
+            update(force = true) { it.copy(zoom = zoomBeforeFocus) }
+        }
+        if (m == Mode.FOCUS) {
+            zoomBeforeFocus = _settings.value.zoom
+            val z = minOf(3f, engine.limits.zoomMax)
+            update(force = true) { it.copy(zoom = z) }
+            resetPeak()
+            _focus.update { it.copy(message = null) }
+        }
+        _mode.value = m
+        engine.setStarDetection(showStars || m == Mode.FOCUS)
+    }
+
+    // ------------------------------------------------------------------ Star Focus Assistant
+
+    fun resetPeak() {
+        bestScore = 0f
+        history.clear()
+        _focus.update { it.copy(quality = 0f, bestDiopters = null, history = emptyList()) }
+    }
+
+    fun setInfinity() {
+        update(force = true) { it.copy(focusDiopters = 0f) }
+        resetPeak()
+    }
+
+    private fun onAnalysis(a: Analysis?) {
+        if (a == null || _mode.value != Mode.FOCUS) return
+        val st = _settings.value
+        val scale = engine.sensorPxPerAnalysisPx(st.zoom)
+        val usable = a.stars.filter { !it.saturated }.sortedByDescending { it.peak }.take(5)
+        val hfr = if (usable.isEmpty()) null else usable.map { it.hfr }.sorted()[usable.size / 2] * scale
+        val score = if (a.stars.isEmpty()) 0f else a.energy
+        if (score > bestScore) {
+            bestScore = score
+            bestDiopters = st.focusDiopters
+        }
+        history.addLast(score)
+        while (history.size > 60) history.removeFirst()
+        _focus.update {
+            it.copy(
+                stars = a.stars.size,
+                hfrPx = hfr,
+                quality = if (bestScore > 0f) (score / bestScore).coerceIn(0f, 1f) else 0f,
+                bestDiopters = if (bestScore > 0f) bestDiopters else null,
+                history = history.toList(),
+            )
+        }
+    }
+
+    private suspend fun nextFrame(minId: Long, timeoutMs: Long): Analysis? =
+        withTimeoutOrNull(timeoutMs) { engine.analysis.filterNotNull().first { it.frameId >= minId } }
+
+    private suspend fun sampleAt(d: Float): FocusSample? {
+        update(force = true) { it.copy(focusDiopters = d) }
+        val start = engine.frameCounter
+        val settled = nextFrame(start + 3, 8_000) ?: return null
+        val second = nextFrame(settled.frameId + 2, 5_000) ?: settled
+        return FocusSample(
+            d, (settled.energy + second.energy) / 2f, (settled.sharpness + second.sharpness) / 2f,
+            maxOf(settled.stars.size, second.stars.size),
+        )
+    }
+
+    /** Coarse sweep over the usable focus range, then a fine sweep around the best position. */
+    fun autoFocusSweep() {
+        if (sweepJob?.isActive == true || _mode.value != Mode.FOCUS) return
+        sweepJob = viewModelScope.launch {
+            _focus.update { it.copy(sweeping = true, message = "Sweeping focus. Keep the phone still.") }
+            try {
+                val maxD = minOf(engine.limits.minFocusDiopters, 1.0f)
+                if (maxD <= 0f) {
+                    _focus.update { it.copy(message = "Fixed-focus lens: nothing to sweep.") }
+                    return@launch
+                }
+                val coarse = ArrayList<FocusSample>()
+                for (i in 0..10) {
+                    _focus.update { it.copy(message = "Coarse sweep ${i + 1}/11") }
+                    sampleAt(maxD * i / 10f)?.let { coarse.add(it) }
+                }
+                if (coarse.size < 4) {
+                    _focus.update { it.copy(message = "Sweep failed: the camera returned too few frames.") }
+                    return@launch
+                }
+                val useEnergy = coarse.maxOf { it.stars } >= 2
+                fun value(s: FocusSample): Float = if (useEnergy) s.energy else s.sharp
+                val c0 = coarse.maxByOrNull { value(it) }!!
+                val step = maxD / 10f
+                val all = ArrayList<FocusSample>(coarse)
+                for (i in 0..8) {
+                    _focus.update { it.copy(message = "Fine sweep ${i + 1}/9") }
+                    val d = (c0.d - step + step * 2f * i / 8f).coerceIn(0f, maxD)
+                    sampleAt(d)?.let { all.add(it) }
+                }
+                val best = all.maxByOrNull { value(it) }!!
+                val sortedVals = all.map { value(it) }.sorted()
+                val median = sortedVals[sortedVals.size / 2]
+                val contrast = if (median > 0f) value(best) / median else 0f
+                update(force = true) { it.copy(focusDiopters = best.d) }
+                resetPeak()
+                val noStars = all.maxOf { it.stars } == 0
+                _focus.update {
+                    it.copy(
+                        message = when {
+                            noStars -> "No stars found. Aim at bright stars or raise ISO/shutter, then repeat. Using image sharpness only."
+                            contrast < 1.2f -> "Best focus %.3f D, but the peak is weak. Repeat on a brighter star.".format(best.d)
+                            else -> "Best focus %.3f D (%s). Peak %.1fx the median.".format(best.d, if (useEnergy) "star energy" else "sharpness", contrast)
+                        }
+                    )
+                }
+            } finally {
+                _focus.update { it.copy(sweeping = false) }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ Exposure Validator
+
+    fun runExposureCheck() {
+        if (checkJob?.isActive == true) return
+        checkJob = viewModelScope.launch {
+            val st = _settings.value
+            _check.value = CheckUi(running = true, progress = "Capturing test frame (about ${st.exposureNs / 1_000_000_000L + 2} s)")
+            try {
+                val rep = engine.captureAnalyzed(st, saveDng = true, label = "Check frame. Keep the phone still.")
+                val res = Advisor.exposureCheck(rep, st, engine.limits, engine.optics, engine.rawRange)
+                val lines = res.lines + (rep.savedAs?.let { listOf("Saved: $it") } ?: emptyList())
+                _check.value = CheckUi(lines = lines, recExposureNs = res.recExposureNs, recIso = res.recIso)
+            } catch (e: Exception) {
+                _check.value = CheckUi(lines = listOf("Check failed: ${e.message}"))
+            }
+        }
+    }
+
+    /** Captures 1..30 s frames of the same scene and tests that signal grows linearly with exposure. */
+    fun runLinearityTest() {
+        if (checkJob?.isActive == true) return
+        checkJob = viewModelScope.launch {
+            val lim = engine.limits
+            val base = _settings.value
+            try {
+                _check.value = CheckUi(running = true, progress = "Pre-frame")
+                val oneS = 1_000_000_000L.coerceIn(lim.exposureMinNs, lim.exposureMaxNs)
+                val pre = engine.captureAnalyzed(base.copy(exposureNs = oneS), false, "Linearity pre-frame")
+                val times = listOf(1L, 2L, 4L, 8L, 16L, 30L).map { it * 1_000_000_000L }.filter { it <= lim.exposureMaxNs }
+                val sig1 = pre.stats.bgDn
+                var iso = base.iso
+                if (sig1 > 0.5f) {
+                    // keep the longest frame near 60% of the range so nothing saturates
+                    val tMax = times.last() / 1e9f
+                    val fit = (base.iso * 0.6f * engine.rawRange * (oneS / 1e9f) / (tMax * sig1)).toInt()
+                    iso = minOf(base.iso, fit).coerceAtLeast(lim.isoMin)
+                }
+                val frames = ArrayList<FrameReport>()
+                for ((i, t) in times.withIndex()) {
+                    _check.value = CheckUi(running = true, progress = "Frame ${i + 1}/${times.size}: ${t / 1_000_000_000L} s at ISO $iso")
+                    frames.add(engine.captureAnalyzed(base.copy(exposureNs = t, iso = iso), false, "Linearity ${t / 1_000_000_000L} s"))
+                }
+                val res = Advisor.linearity(frames, iso, engine.rawRange)
+                _check.value = CheckUi(lines = res.lines)
+            } catch (e: Exception) {
+                _check.value = CheckUi(lines = listOf("Linearity test failed: ${e.message}"))
+            }
+        }
+    }
+
+    fun applyRecommendation() {
+        val c = _check.value
+        update(force = true) { it.copy(exposureNs = c.recExposureNs ?: it.exposureNs, iso = c.recIso ?: it.iso) }
+    }
+
     override fun onCleared() {
+        sweepJob?.cancel()
+        checkJob?.cancel()
         engine.stop()
     }
 }

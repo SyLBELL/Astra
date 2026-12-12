@@ -12,17 +12,23 @@ import android.media.ImageReader
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.SystemClock
 import android.util.Size
 import android.view.Surface
 import com.astra.app.device.PublicStorage
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.suspendCancellableCoroutine
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executor
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlin.math.abs
 import kotlin.math.max
+
+enum class CaptureFormat { RAW, JPEG, RAW_JPEG }
 
 data class ManualSettings(
     val exposureNs: Long = 8_000_000_000L,
@@ -38,6 +44,7 @@ data class Limits(
     val exposureMaxNs: Long,
     val isoMin: Int,
     val isoMax: Int,
+    val maxAnalogIso: Int?,
     val minFocusDiopters: Float,
     val awbModes: List<Int>,
     val zoomMax: Float,
@@ -45,7 +52,9 @@ data class Limits(
     val focalLengthMm: Float?,
 )
 
-/** Live statistics computed from the small YUV analysis stream. */
+class Optics(val pitchUm: Float?, val focalMm: Float?, val aperture: Float?, val activeWidth: Int)
+
+/** Live statistics computed from the YUV analysis stream. */
 class Analysis(
     val histogram: IntArray,
     val clipHigh: Float,
@@ -55,6 +64,11 @@ class Analysis(
     val peak: BooleanArray,
     val gridW: Int,
     val gridH: Int,
+    val stars: List<Star>,
+    val energy: Float,
+    val frameId: Long,
+    val frameW: Int,
+    val frameH: Int,
 )
 
 data class EngineState(
@@ -63,17 +77,27 @@ data class EngineState(
     val message: String? = null,
     val error: String? = null,
     val lastSaved: String? = null,
+    val jpegSupported: Boolean = false,
+)
+
+/** Images are valid only inside the callback; the engine closes them afterwards. */
+class CaptureOutputs(val raw: Image?, val jpeg: Image?, val result: TotalCaptureResult, val wallMs: Long)
+
+private class CaptureJob(
+    val st: ManualSettings,
+    val wantRaw: Boolean,
+    val wantJpeg: Boolean,
+    val onDone: (CaptureOutputs?, String?) -> Unit,
 )
 
 /**
- * Camera acquisition only (no stacking, no heavy processing). One camera, three streams:
- *  preview (PRIV) + analysis (YUV, small) + RAW_SENSOR. This combination is guaranteed by the
- *  mandatory stream list reported in Phase 1.
+ * Camera acquisition only (no stacking). Streams: preview (PRIV) + analysis (YUV) + RAW_SENSOR,
+ * plus JPEG when the HAL accepts that 4-stream combination (otherwise it falls back to 3 streams).
  * All camera callbacks run on one private HandlerThread.
  */
 class CameraEngine(private val context: Context, val cameraId: String) {
     companion object {
-        /** Long exposures make the preview crawl, so the preview is capped and compensated with ISO. */
+        /** Long exposures make the preview crawl, so it is capped and compensated with ISO. */
         const val PREVIEW_MAX_EXPOSURE_NS = 250_000_000L
     }
 
@@ -86,9 +110,9 @@ class CameraEngine(private val context: Context, val cameraId: String) {
     val rawSize: Size = map.getOutputSizes(ImageFormat.RAW_SENSOR)?.maxByOrNull { it.width.toLong() * it.height }
         ?: error("Camera $cameraId has no RAW_SENSOR output")
     val previewSize: Size = pickSize(map.getOutputSizes(SurfaceTexture::class.java), 1440, 1080)
-    private val analysisSize: Size = pickSize(map.getOutputSizes(ImageFormat.YUV_420_888), 800, 600)
+    private val analysisSize: Size = pickSize(map.getOutputSizes(ImageFormat.YUV_420_888), 1440, 1080)
+    private val jpegSize: Size? = map.getOutputSizes(ImageFormat.JPEG)?.maxByOrNull { it.width.toLong() * it.height }
 
-    /** Width / height of the preview as shown on a portrait-locked screen. */
     val displayAspect: Float =
         if (sensorOrientation % 180 == 90) previewSize.height.toFloat() / previewSize.width
         else previewSize.width.toFloat() / previewSize.height
@@ -97,6 +121,15 @@ class CameraEngine(private val context: Context, val cameraId: String) {
     private val nrModes = ch.get(CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES) ?: IntArray(0)
     private val hpModes = ch.get(CameraCharacteristics.HOT_PIXEL_AVAILABLE_HOT_PIXEL_MODES) ?: IntArray(0)
     private val rawMinFrameNs = map.getOutputMinFrameDuration(ImageFormat.RAW_SENSOR, rawSize)
+
+    private val blackLevel: Float = ch.get(CameraCharacteristics.SENSOR_BLACK_LEVEL_PATTERN)?.let { p ->
+        val a = IntArray(4)
+        p.copyTo(a, 0)
+        a.average().toFloat()
+    } ?: 64f
+    private val whiteLevel: Float = ch.get(CameraCharacteristics.SENSOR_INFO_WHITE_LEVEL)?.toFloat() ?: 1023f
+    val rawRange: Float = whiteLevel - blackLevel
+    private val rawAnalyzer = RawAnalyzer(blackLevel, whiteLevel)
 
     val limits: Limits = run {
         val exp = ch.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
@@ -110,6 +143,7 @@ class CameraEngine(private val context: Context, val cameraId: String) {
         Limits(
             exposureMinNs = exp.lower, exposureMaxNs = exp.upper,
             isoMin = iso.lower, isoMax = iso.upper,
+            maxAnalogIso = ch.get(CameraCharacteristics.SENSOR_MAX_ANALOG_SENSITIVITY),
             minFocusDiopters = ch.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f,
             awbModes = ch.get(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES)?.toList()
                 ?: listOf(CameraMetadata.CONTROL_AWB_MODE_AUTO),
@@ -119,8 +153,21 @@ class CameraEngine(private val context: Context, val cameraId: String) {
         )
     }
 
+    val optics: Optics = run {
+        val active = ch.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
+        val phys = ch.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+        val aw = active?.width() ?: rawSize.width
+        Optics(
+            pitchUm = phys?.let { it.width * 1000f / aw },
+            focalMm = limits.focalLengthMm,
+            aperture = limits.aperture,
+            activeWidth = aw,
+        )
+    }
+
     val state = MutableStateFlow(EngineState())
     val analysis = MutableStateFlow<Analysis?>(null)
+    @Volatile var frameCounter = 0L
 
     private var thread: HandlerThread? = null
     @Volatile private var handler: Handler? = null
@@ -128,14 +175,19 @@ class CameraEngine(private val context: Context, val cameraId: String) {
     private var session: CameraCaptureSession? = null
     private var rawReader: ImageReader? = null
     private var yuvReader: ImageReader? = null
+    private var jpegReader: ImageReader? = null
     private var previewSurface: Surface? = null
     private var peakEma: FloatArray? = null
+    private var lumaBuf = FloatArray(0)
 
     @Volatile private var settings = ManualSettings()
-    private var captureSettings = ManualSettings()
-    private var capturing = false
-    private var pendingImage: Image? = null
+    @Volatile private var starDetection = false
+
+    private var job: CaptureJob? = null
+    private var pendingRaw: Image? = null
+    private var pendingJpeg: Image? = null
     private var pendingResult: TotalCaptureResult? = null
+    private var captureT0 = 0L
     private val timeoutRunnable = Runnable { abortCapture("Capture timed out: the HAL did not return the frame.") }
 
     private fun pickSize(sizes: Array<Size>?, maxW: Int, maxH: Int): Size {
@@ -152,6 +204,12 @@ class CameraEngine(private val context: Context, val cameraId: String) {
         val iso = (st.iso * gain).toInt().coerceIn(limits.isoMin, limits.isoMax)
         return exp to iso
     }
+
+    /** Sensor pixels covered by one analysis-frame pixel at the given digital zoom. */
+    fun sensorPxPerAnalysisPx(zoom: Float): Float =
+        optics.activeWidth / (analysisSize.width * zoom.coerceAtLeast(1f))
+
+    fun setStarDetection(on: Boolean) { starDetection = on }
 
     // ---------------------------------------------------------------- lifecycle
 
@@ -170,9 +228,19 @@ class CameraEngine(private val context: Context, val cameraId: String) {
             r.setOnImageAvailableListener({ reader ->
                 val im = try { reader.acquireNextImage() } catch (e: Exception) { null }
                 if (im != null) {
-                    if (capturing && pendingImage == null) { pendingImage = im; tryFinish() } else im.close()
+                    if (job?.wantRaw == true && pendingRaw == null) { pendingRaw = im; tryFinish() } else im.close()
                 }
             }, h)
+        }
+        jpegSize?.let { js ->
+            jpegReader = ImageReader.newInstance(js.width, js.height, ImageFormat.JPEG, 2).also { r ->
+                r.setOnImageAvailableListener({ reader ->
+                    val im = try { reader.acquireNextImage() } catch (e: Exception) { null }
+                    if (im != null) {
+                        if (job?.wantJpeg == true && pendingJpeg == null) { pendingJpeg = im; tryFinish() } else im.close()
+                    }
+                }, h)
+            }
         }
         yuvReader = ImageReader.newInstance(analysisSize.width, analysisSize.height, ImageFormat.YUV_420_888, 3).also { r ->
             r.setOnImageAvailableListener({ reader -> analyze(reader) }, h)
@@ -183,7 +251,7 @@ class CameraEngine(private val context: Context, val cameraId: String) {
                 override fun onOpened(d: CameraDevice) {
                     if (handler == null) { d.close(); return }
                     device = d
-                    createSession(d)
+                    createSession(d, withJpeg = true)
                 }
                 override fun onDisconnected(d: CameraDevice) { d.close(); fail("Camera disconnected (another app may be using it).") }
                 override fun onError(d: CameraDevice, error: Int) { d.close(); fail("Camera error $error") }
@@ -197,15 +265,19 @@ class CameraEngine(private val context: Context, val cameraId: String) {
         val t: HandlerThread?
         synchronized(this) { t = thread; thread = null; handler = null }
         if (t == null) return
+        val j = job
+        job = null
+        runCatching { j?.onDone?.invoke(null, "Camera stopped") }
         runCatching { session?.close() }; session = null
         runCatching { device?.close() }; device = null
         runCatching { rawReader?.close() }; rawReader = null
+        runCatching { jpegReader?.close() }; jpegReader = null
         runCatching { yuvReader?.close() }; yuvReader = null
-        runCatching { pendingImage?.close() }; pendingImage = null
+        runCatching { pendingRaw?.close() }; pendingRaw = null
+        runCatching { pendingJpeg?.close() }; pendingJpeg = null
         pendingResult = null
         runCatching { previewSurface?.release() }; previewSurface = null
         t.quitSafely()
-        capturing = false
         state.update { EngineState(lastSaved = it.lastSaved) }
         analysis.value = null
         peakEma = null
@@ -215,20 +287,23 @@ class CameraEngine(private val context: Context, val cameraId: String) {
         state.update { it.copy(ready = false, capturing = false, message = null, error = msg) }
     }
 
-    private fun createSession(d: CameraDevice) {
+    private fun createSession(d: CameraDevice, withJpeg: Boolean) {
         val h = handler ?: return
-        val outputs = listOfNotNull(previewSurface, yuvReader?.surface, rawReader?.surface).map { OutputConfiguration(it) }
+        val jr = if (withJpeg) jpegReader else null
+        val outputs = listOfNotNull(previewSurface, yuvReader?.surface, rawReader?.surface, jr?.surface)
+            .map { OutputConfiguration(it) }
         val cfg = SessionConfiguration(
             SessionConfiguration.SESSION_REGULAR, outputs, Executor { r -> h.post(r) },
             object : CameraCaptureSession.StateCallback() {
                 override fun onConfigured(s: CameraCaptureSession) {
                     if (handler == null) { s.close(); return }
                     session = s
-                    state.update { it.copy(ready = true, message = null, error = null) }
+                    state.update { it.copy(ready = true, message = null, error = null, jpegSupported = jr != null) }
                     applyRepeating()
                 }
                 override fun onConfigureFailed(s: CameraCaptureSession) {
-                    fail("The HAL rejected the preview + analysis + RAW stream combination.")
+                    if (jr != null) createSession(d, withJpeg = false) // HAL refused 4 streams: drop JPEG
+                    else fail("The HAL rejected the preview + analysis + RAW stream combination.")
                 }
             },
         )
@@ -242,7 +317,7 @@ class CameraEngine(private val context: Context, val cameraId: String) {
         handler?.post { applyRepeating() }
     }
 
-    private fun applyManual(b: CaptureRequest.Builder, st: ManualSettings, preview: Boolean) {
+    private fun applyManual(b: CaptureRequest.Builder, st: ManualSettings, preview: Boolean, rawQuality: Boolean = false) {
         b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF)
         if (CameraMetadata.CONTROL_AF_MODE_OFF in afModes) {
             b.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF)
@@ -262,11 +337,13 @@ class CameraEngine(private val context: Context, val cameraId: String) {
             b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, exp)
             b.set(CaptureRequest.SENSOR_SENSITIVITY, st.iso.coerceIn(limits.isoMin, limits.isoMax))
             b.set(CaptureRequest.SENSOR_FRAME_DURATION, max(exp, rawMinFrameNs))
-            if (CameraMetadata.NOISE_REDUCTION_MODE_OFF in nrModes) {
-                b.set(CaptureRequest.NOISE_REDUCTION_MODE, CameraMetadata.NOISE_REDUCTION_MODE_OFF)
-            }
-            if (CameraMetadata.HOT_PIXEL_MODE_OFF in hpModes) {
-                b.set(CaptureRequest.HOT_PIXEL_MODE, CameraMetadata.HOT_PIXEL_MODE_OFF)
+            if (rawQuality) {
+                if (CameraMetadata.NOISE_REDUCTION_MODE_OFF in nrModes) {
+                    b.set(CaptureRequest.NOISE_REDUCTION_MODE, CameraMetadata.NOISE_REDUCTION_MODE_OFF)
+                }
+                if (CameraMetadata.HOT_PIXEL_MODE_OFF in hpModes) {
+                    b.set(CaptureRequest.HOT_PIXEL_MODE, CameraMetadata.HOT_PIXEL_MODE_OFF)
+                }
             }
         }
     }
@@ -276,7 +353,7 @@ class CameraEngine(private val context: Context, val cameraId: String) {
         val s = session ?: return
         val surf = previewSurface ?: return
         val yuv = yuvReader ?: return
-        if (capturing) return
+        if (job != null) return
         try {
             val req = d.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                 addTarget(surf)
@@ -289,31 +366,45 @@ class CameraEngine(private val context: Context, val cameraId: String) {
         }
     }
 
-    // ---------------------------------------------------------------- RAW capture
+    // ---------------------------------------------------------------- capture pipeline
 
-    fun captureRaw() {
-        val h = handler ?: return
+    private fun stamp(): String = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+
+    private fun startCapture(
+        st: ManualSettings, wantRaw: Boolean, wantJpeg: Boolean, label: String,
+        onDone: (CaptureOutputs?, String?) -> Unit,
+    ) {
+        val h = handler
+        if (h == null) { onDone(null, "Camera is not running."); return }
         h.post {
             val d = device
             val s = session
             val rr = rawReader
-            if (d == null || s == null || rr == null || capturing || !state.value.ready) return@post
-            capturing = true
-            pendingImage = null
-            pendingResult = null
-            captureSettings = settings
-            val st = captureSettings
-            state.update {
-                it.copy(capturing = true, error = null,
-                    message = "Capturing %.1f s RAW. Keep the phone still.".format(st.exposureNs / 1e9))
+            val jr = jpegReader
+            when {
+                d == null || s == null || !state.value.ready -> { onDone(null, "Camera is not ready."); return@post }
+                job != null -> { onDone(null, "Another capture is in progress."); return@post }
+                wantRaw && rr == null -> { onDone(null, "RAW stream unavailable."); return@post }
+                wantJpeg && (jr == null || !state.value.jpegSupported) -> { onDone(null, "JPEG is not supported together with the other streams."); return@post }
             }
+            job = CaptureJob(st, wantRaw, wantJpeg, onDone)
+            pendingRaw = null
+            pendingJpeg = null
+            pendingResult = null
+            state.update { it.copy(capturing = true, error = null, message = label) }
             try {
-                s.stopRepeating()
-                val req = d.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
-                    addTarget(rr.surface)
-                    applyManual(this, st, preview = false)
+                s!!.stopRepeating()
+                val req = d!!.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+                    if (wantRaw) addTarget(rr!!.surface)
+                    if (wantJpeg) {
+                        addTarget(jr!!.surface)
+                        set(CaptureRequest.JPEG_QUALITY, 95.toByte())
+                        set(CaptureRequest.JPEG_ORIENTATION, sensorOrientation)
+                    }
+                    applyManual(this, st, preview = false, rawQuality = wantRaw)
                 }.build()
                 h.postDelayed(timeoutRunnable, st.exposureNs / 1_000_000L + 20_000L)
+                captureT0 = SystemClock.elapsedRealtime()
                 s.capture(req, object : CameraCaptureSession.CaptureCallback() {
                     override fun onCaptureCompleted(sess: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
                         pendingResult = result
@@ -330,44 +421,109 @@ class CameraEngine(private val context: Context, val cameraId: String) {
     }
 
     private fun tryFinish() {
-        val img = pendingImage ?: return
+        val j = job ?: return
         val res = pendingResult ?: return
+        if (j.wantRaw && pendingRaw == null) return
+        if (j.wantJpeg && pendingJpeg == null) return
         handler?.removeCallbacks(timeoutRunnable)
-        pendingImage = null
+        val out = CaptureOutputs(pendingRaw, pendingJpeg, res, SystemClock.elapsedRealtime() - captureT0)
+        pendingRaw = null
+        pendingJpeg = null
         pendingResult = null
-        val st = captureSettings
         try {
-            val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-            val name = "ASTRA_${stamp}_${st.exposureNs / 1_000_000}ms_ISO${st.iso}.dng"
-            // DNG orientation tag: 1 = normal, 6 = rotate 90, 3 = rotate 180, 8 = rotate 270
-            val exif = when (sensorOrientation) { 90 -> 6; 180 -> 3; 270 -> 8; else -> 1 }
-            val saved = img.use { im ->
-                PublicStorage.saveToDownloads(context, name, "image/x-adobe-dng") { out ->
-                    DngCreator(ch, res).setOrientation(exif).use { it.writeImage(out, im) }
-                }
-            }
-            capturing = false
-            state.update {
-                it.copy(capturing = false, message = null, error = null,
-                    lastSaved = "%s (%.1f MB)".format(saved.path, saved.bytes / 1e6))
-            }
-            applyRepeating()
+            j.onDone(out, null)
         } catch (e: Exception) {
-            abortCapture("Saving the DNG failed: ${e.message}")
+            state.update { it.copy(error = "Processing failed: ${e.message}") }
         }
+        runCatching { out.raw?.close() }
+        runCatching { out.jpeg?.close() }
+        job = null
+        state.update { it.copy(capturing = false, message = null) }
+        applyRepeating()
     }
 
     private fun abortCapture(msg: String) {
         handler?.removeCallbacks(timeoutRunnable)
-        runCatching { pendingImage?.close() }
-        pendingImage = null
+        runCatching { pendingRaw?.close() }
+        runCatching { pendingJpeg?.close() }
+        pendingRaw = null
+        pendingJpeg = null
         pendingResult = null
-        capturing = false
+        val j = job
+        job = null
         state.update { it.copy(capturing = false, message = null, error = msg) }
         applyRepeating()
+        runCatching { j?.onDone?.invoke(null, msg) }
     }
 
-    // ---------------------------------------------------------------- analysis (histogram, peaking)
+    private fun saveDng(img: Image, res: TotalCaptureResult, name: String): String {
+        // DNG orientation tag: 1 = normal, 6 = rotate 90, 3 = rotate 180, 8 = rotate 270
+        val exif = when (sensorOrientation) { 90 -> 6; 180 -> 3; 270 -> 8; else -> 1 }
+        val saved = PublicStorage.saveToDownloads(context, name, "image/x-adobe-dng") { out ->
+            DngCreator(ch, res).setOrientation(exif).use { it.writeImage(out, img) }
+        }
+        return "%s (%.1f MB)".format(saved.path, saved.bytes / 1e6)
+    }
+
+    private fun saveJpeg(img: Image, name: String): String {
+        val buf = img.planes[0].buffer
+        val bytes = ByteArray(buf.remaining())
+        buf.get(bytes)
+        val saved = PublicStorage.saveToDownloads(context, name, "image/jpeg") { out -> out.write(bytes) }
+        return "%s (%.1f MB)".format(saved.path, saved.bytes / 1e6)
+    }
+
+    /** User capture: RAW (DNG), JPEG, or both from the same exposure. */
+    fun captureUser(format: CaptureFormat) {
+        val st = settings
+        val wantRaw = format != CaptureFormat.JPEG
+        val wantJpeg = format != CaptureFormat.RAW
+        val label = "Capturing %.1f s %s. Keep the phone still.".format(
+            st.exposureNs / 1e9, format.name.replace('_', '+'))
+        startCapture(st, wantRaw, wantJpeg, label) { out, err ->
+            if (out == null) {
+                state.update { it.copy(error = err) }
+                return@startCapture
+            }
+            val base = "ASTRA_${stamp()}_${st.exposureNs / 1_000_000}ms_ISO${st.iso}"
+            val saved = ArrayList<String>()
+            out.raw?.let { saved += saveDng(it, out.result, "$base.dng") }
+            out.jpeg?.let { saved += saveJpeg(it, "$base.jpg") }
+            state.update { it.copy(lastSaved = saved.joinToString("  +  ")) }
+        }
+    }
+
+    /** Captures one RAW frame and analyses it (stars, noise, clipping). Optionally keeps the DNG. */
+    suspend fun captureAnalyzed(st: ManualSettings, saveDng: Boolean, label: String): FrameReport =
+        suspendCancellableCoroutine { cont ->
+            startCapture(st, true, false, label) { out, err ->
+                val raw = out?.raw
+                if (out == null || raw == null) {
+                    if (cont.isActive) cont.resumeWithException(IllegalStateException(err ?: "No RAW frame returned."))
+                    return@startCapture
+                }
+                try {
+                    val stats = rawAnalyzer.analyze(raw)
+                    val saved = if (saveDng)
+                        saveDng(raw, out.result, "ASTRA_check_${stamp()}_${st.exposureNs / 1_000_000}ms_ISO${st.iso}.dng")
+                    else null
+                    val rep = FrameReport(
+                        stats = stats,
+                        requestedExposureNs = st.exposureNs,
+                        actualExposureNs = out.result.get(CaptureResult.SENSOR_EXPOSURE_TIME),
+                        requestedIso = st.iso,
+                        actualIso = out.result.get(CaptureResult.SENSOR_SENSITIVITY),
+                        wallMs = out.wallMs,
+                        savedAs = saved,
+                    )
+                    if (cont.isActive) cont.resume(rep)
+                } catch (e: Exception) {
+                    if (cont.isActive) cont.resumeWithException(e)
+                }
+            }
+        }
+
+    // ---------------------------------------------------------------- live analysis
 
     private fun analyze(reader: ImageReader) {
         val img = try { reader.acquireLatestImage() } catch (e: Exception) { null } ?: return
@@ -400,7 +556,6 @@ class CameraEngine(private val context: Context, val cameraId: String) {
                 y += 2
             }
 
-            // Laplacian on a coarse grid: bright, sharp structures (stars, edges) light up.
             val gw = 96
             val gh = (gw * h / w).coerceAtLeast(8)
             val lap = FloatArray(gw * gh)
@@ -417,8 +572,8 @@ class CameraEngine(private val context: Context, val cameraId: String) {
             var acc = 0f
             for (i in top until sorted.size) acc += sorted[i]
             val sharp = acc / (sorted.size - top)
-            // Calm peaking: only the sharpest ~2.5% of cells (and never below an absolute floor),
-            // and a cell must stay sharp across consecutive frames before it is shown.
+
+            // Calm peaking: only the sharpest ~2.5% of cells, stable across consecutive frames.
             val thr = max(90f, sorted[sorted.size - 1 - sorted.size / 40])
             val ema = peakEma?.takeIf { it.size == lap.size } ?: FloatArray(lap.size).also { peakEma = it }
             val peak = BooleanArray(lap.size)
@@ -427,6 +582,22 @@ class CameraEngine(private val context: Context, val cameraId: String) {
                 peak[i] = ema[i] > 0.55f
             }
 
+            var stars: List<Star> = emptyList()
+            var energy = 0f
+            if (starDetection) {
+                if (lumaBuf.size != w * h) lumaBuf = FloatArray(w * h)
+                var i = 0
+                for (yy in 0 until h) {
+                    val base = yy * rs
+                    for (xx in 0 until w) {
+                        lumaBuf[i++] = (buf.get(base + xx * ps).toInt() and 0xFF).toFloat()
+                    }
+                }
+                val field = StarDetector.detect(lumaBuf, w, h, satLevel = 250f, minPeakAbove = 18f, maxStars = 30, radius = 6)
+                stars = field.stars
+                energy = field.energy
+            }
+            frameCounter++
             analysis.value = Analysis(
                 histogram = hist,
                 clipHigh = hi.toFloat() / n,
@@ -436,6 +607,11 @@ class CameraEngine(private val context: Context, val cameraId: String) {
                 peak = peak,
                 gridW = gw,
                 gridH = gh,
+                stars = stars,
+                energy = energy,
+                frameId = frameCounter,
+                frameW = w,
+                frameH = h,
             )
         } catch (e: Exception) {
             // stream closed while analysing: ignore
