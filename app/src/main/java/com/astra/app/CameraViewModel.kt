@@ -12,6 +12,10 @@ import com.astra.app.camera.CapabilityProbe
 import com.astra.app.camera.FrameReport
 import com.astra.app.camera.ManualSettings
 import com.astra.app.device.DeviceProfiles
+import com.astra.app.device.ExperimentLog
+import com.astra.app.device.RunLog
+import com.astra.app.device.readDeviceInfo
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -174,46 +178,63 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun nextFrame(minId: Long, timeoutMs: Long): Analysis? =
         withTimeoutOrNull(timeoutMs) { engine.analysis.filterNotNull().first { it.frameId >= minId } }
 
-    private suspend fun sampleAt(d: Float): FocusSample? {
+    private suspend fun sampleAt(d: Float, log: RunLog, phase: String): FocusSample? {
         update(force = true) { it.copy(focusDiopters = d) }
         val start = engine.frameCounter
-        val settled = nextFrame(start + 3, 8_000) ?: return null
+        val settled = nextFrame(start + 3, 8_000)
+        if (settled == null) {
+            log.log("%s d=%.3f D: no analysis frame within 8 s".format(phase, d))
+            return null
+        }
         val second = nextFrame(settled.frameId + 2, 5_000) ?: settled
-        return FocusSample(
+        val sample = FocusSample(
             d, (settled.energy + second.energy) / 2f, (settled.sharpness + second.sharpness) / 2f,
             maxOf(settled.stars.size, second.stars.size),
         )
+        log.log("%s d=%.3f D energy=%.1f sharp=%.1f stars=%d".format(phase, d, sample.energy, sample.sharp, sample.stars))
+        return sample
     }
 
     /** Coarse sweep over the usable focus range, then a fine sweep around the best position. */
     fun autoFocusSweep() {
         if (sweepJob?.isActive == true || _mode.value != Mode.FOCUS) return
         sweepJob = viewModelScope.launch {
+            val app = getApplication<Application>()
+            val log = ExperimentLog.begin(app, "focus_sweep")
+            val st0 = _settings.value
+            log.log("Settings: shutter %.3f s, ISO %d, zoom %.1fx, start focus %.3f D".format(st0.exposureNs / 1e9, st0.iso, st0.zoom, st0.focusDiopters))
+            log.log("Preview params: ${engine.previewParams(st0)}")
+            log.log("Device: ${readDeviceInfo(app)}")
+            var outcome = "UNKNOWN"
             _focus.update { it.copy(sweeping = true, message = "Sweeping focus. Keep the phone still.") }
             try {
                 val maxD = minOf(engine.limits.minFocusDiopters, 1.0f)
                 if (maxD <= 0f) {
+                    outcome = "Fixed-focus lens"
                     _focus.update { it.copy(message = "Fixed-focus lens: nothing to sweep.") }
                     return@launch
                 }
                 val coarse = ArrayList<FocusSample>()
                 for (i in 0..10) {
                     _focus.update { it.copy(message = "Coarse sweep ${i + 1}/11") }
-                    sampleAt(maxD * i / 10f)?.let { coarse.add(it) }
+                    sampleAt(maxD * i / 10f, log, "coarse")?.let { coarse.add(it) }
                 }
                 if (coarse.size < 4) {
+                    outcome = "FAILED: too few frames (${coarse.size})"
                     _focus.update { it.copy(message = "Sweep failed: the camera returned too few frames.") }
                     return@launch
                 }
                 val useEnergy = coarse.maxOf { it.stars } >= 2
+                log.log("Metric: ${if (useEnergy) "star energy" else "image sharpness"}")
                 fun value(s: FocusSample): Float = if (useEnergy) s.energy else s.sharp
                 val c0 = coarse.maxByOrNull { value(it) }!!
+                log.log("Coarse best: %.3f D".format(c0.d))
                 val step = maxD / 10f
                 val all = ArrayList<FocusSample>(coarse)
                 for (i in 0..8) {
                     _focus.update { it.copy(message = "Fine sweep ${i + 1}/9") }
                     val d = (c0.d - step + step * 2f * i / 8f).coerceIn(0f, maxD)
-                    sampleAt(d)?.let { all.add(it) }
+                    sampleAt(d, log, "fine")?.let { all.add(it) }
                 }
                 val best = all.maxByOrNull { value(it) }!!
                 val sortedVals = all.map { value(it) }.sorted()
@@ -222,16 +243,20 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 update(force = true) { it.copy(focusDiopters = best.d) }
                 resetPeak()
                 val noStars = all.maxOf { it.stars } == 0
-                _focus.update {
-                    it.copy(
-                        message = when {
-                            noStars -> "No stars found. Aim at bright stars or raise ISO/shutter, then repeat. Using image sharpness only."
-                            contrast < 1.2f -> "Best focus %.3f D, but the peak is weak. Repeat on a brighter star.".format(best.d)
-                            else -> "Best focus %.3f D (%s). Peak %.1fx the median.".format(best.d, if (useEnergy) "star energy" else "sharpness", contrast)
-                        }
-                    )
+                val msg = when {
+                    noStars -> "No stars found. Aim at bright stars or raise ISO/shutter, then repeat. Using image sharpness only."
+                    contrast < 1.2f -> "Best focus %.3f D, but the peak is weak. Repeat on a brighter star.".format(best.d)
+                    else -> "Best focus %.3f D (%s). Peak %.1fx the median.".format(best.d, if (useEnergy) "star energy" else "sharpness", contrast)
                 }
+                outcome = "OK: $msg"
+                _focus.update { it.copy(message = msg) }
+            } catch (e: Exception) {
+                log.log(e.stackTraceToString())
+                outcome = "ERROR: ${e.message}"
+                if (e is CancellationException) throw e
+                _focus.update { it.copy(message = "Sweep error: ${e.message}") }
             } finally {
+                log.finish(outcome)
                 _focus.update { it.copy(sweeping = false) }
             }
         }
@@ -239,18 +264,42 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
 
     // ------------------------------------------------------------------ Exposure Validator
 
+    private fun describe(r: FrameReport): String {
+        val s = r.stats
+        return "req %.2f s ISO %d | HAL %s s ISO %s | wall %d ms | bg %.1f DN, noise %.2f, clip %.3f%% | stars %d (sat %d), hfr %s, round %s, trail %s | file %s".format(
+            r.requestedExposureNs / 1e9, r.requestedIso,
+            r.actualExposureNs?.let { "%.3f".format(it / 1e9) } ?: "?", r.actualIso?.toString() ?: "?",
+            r.wallMs, s.bgDn, s.noiseDn, s.clipFrac * 100f, s.starCount, s.satStars,
+            s.hfrPx?.let { "%.2f".format(it) } ?: "-", s.roundness?.let { "%.2f".format(it) } ?: "-",
+            s.trailPx?.let { "%.2f".format(it) } ?: "-", r.savedAs ?: "-",
+        )
+    }
+
     fun runExposureCheck() {
         if (checkJob?.isActive == true) return
         checkJob = viewModelScope.launch {
+            val app = getApplication<Application>()
+            val log = ExperimentLog.begin(app, "check_frame")
             val st = _settings.value
+            log.log("Settings: shutter %.3f s, ISO %d, focus %.3f D".format(st.exposureNs / 1e9, st.iso, st.focusDiopters))
+            log.log("Device before: ${readDeviceInfo(app)}")
             _check.value = CheckUi(running = true, progress = "Capturing test frame (about ${st.exposureNs / 1_000_000_000L + 2} s)")
+            var outcome = "UNKNOWN"
             try {
                 val rep = engine.captureAnalyzed(st, saveDng = true, label = "Check frame. Keep the phone still.")
+                log.log("Frame: ${describe(rep)}")
                 val res = Advisor.exposureCheck(rep, st, engine.limits, engine.optics, engine.rawRange)
+                res.lines.forEach { log.log("Advisor: $it") }
                 val lines = res.lines + (rep.savedAs?.let { listOf("Saved: $it") } ?: emptyList())
                 _check.value = CheckUi(lines = lines, recExposureNs = res.recExposureNs, recIso = res.recIso)
+                outcome = "OK"
             } catch (e: Exception) {
+                log.log(e.stackTraceToString())
+                outcome = "FAILED: ${e.message}"
                 _check.value = CheckUi(lines = listOf("Check failed: ${e.message}"))
+            } finally {
+                log.log("Device after: ${readDeviceInfo(app)}")
+                log.finish(outcome)
             }
         }
     }
@@ -259,12 +308,18 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     fun runLinearityTest() {
         if (checkJob?.isActive == true) return
         checkJob = viewModelScope.launch {
+            val app = getApplication<Application>()
+            val log = ExperimentLog.begin(app, "linearity")
             val lim = engine.limits
             val base = _settings.value
+            log.log("Base settings: ISO ${base.iso}, focus %.3f D, raw range %.0f DN".format(base.focusDiopters, engine.rawRange))
+            log.log("Device before: ${readDeviceInfo(app)}")
+            var outcome = "UNKNOWN"
             try {
                 _check.value = CheckUi(running = true, progress = "Pre-frame")
                 val oneS = 1_000_000_000L.coerceIn(lim.exposureMinNs, lim.exposureMaxNs)
                 val pre = engine.captureAnalyzed(base.copy(exposureNs = oneS), false, "Linearity pre-frame")
+                log.log("Pre-frame: ${describe(pre)}")
                 val times = listOf(1L, 2L, 4L, 8L, 16L, 30L).map { it * 1_000_000_000L }.filter { it <= lim.exposureMaxNs }
                 val sig1 = pre.stats.bgDn
                 var iso = base.iso
@@ -274,15 +329,25 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     val fit = (base.iso * 0.6f * engine.rawRange * (oneS / 1e9f) / (tMax * sig1)).toInt()
                     iso = minOf(base.iso, fit).coerceAtLeast(lim.isoMin)
                 }
+                log.log("Test ISO chosen: $iso (user ISO ${base.iso})")
                 val frames = ArrayList<FrameReport>()
                 for ((i, t) in times.withIndex()) {
                     _check.value = CheckUi(running = true, progress = "Frame ${i + 1}/${times.size}: ${t / 1_000_000_000L} s at ISO $iso")
-                    frames.add(engine.captureAnalyzed(base.copy(exposureNs = t, iso = iso), false, "Linearity ${t / 1_000_000_000L} s"))
+                    val f = engine.captureAnalyzed(base.copy(exposureNs = t, iso = iso), false, "Linearity ${t / 1_000_000_000L} s")
+                    log.log("Frame ${i + 1}: ${describe(f)}")
+                    frames.add(f)
                 }
                 val res = Advisor.linearity(frames, iso, engine.rawRange)
+                res.lines.forEach { log.log("Advisor: $it") }
                 _check.value = CheckUi(lines = res.lines)
+                outcome = "OK"
             } catch (e: Exception) {
+                log.log(e.stackTraceToString())
+                outcome = "FAILED: ${e.message}"
                 _check.value = CheckUi(lines = listOf("Linearity test failed: ${e.message}"))
+            } finally {
+                log.log("Device after: ${readDeviceInfo(app)}")
+                log.finish(outcome)
             }
         }
     }

@@ -19,13 +19,14 @@ object PublicStorage {
         context: Context,
         displayName: String,
         mimeType: String,
+        subfolder: String = FOLDER,
         write: (OutputStream) -> Unit,
     ): SavedFile {
         val resolver = context.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, displayName)
             put(MediaStore.Downloads.MIME_TYPE, mimeType)
-            put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/$FOLDER")
+            put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/$subfolder")
             put(MediaStore.Downloads.IS_PENDING, 1)
         }
         val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
@@ -40,6 +41,6 @@ object PublicStorage {
             throw e
         }
         val size = resolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: -1L
-        return SavedFile("Download/$FOLDER/$displayName", size)
+        return SavedFile("Download/$subfolder/$displayName", size)
     }
 }

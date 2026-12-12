@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -11,33 +12,31 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.Button
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.astra.app.ui.AstraColors
+import com.astra.app.device.ExperimentLog
 import com.astra.app.ui.AstraTheme
 import com.astra.app.ui.CameraScreen
+import com.astra.app.ui.GalleryScreen
 import com.astra.app.ui.ProbeScreen
+
+enum class Screen { CAMERA, GALLERY, HARDWARE }
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        installCrashLogger()
         setContent {
             AstraTheme {
                 var granted by remember {
@@ -49,18 +48,12 @@ class MainActivity : ComponentActivity() {
                 val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     if (granted) {
-                        var tab by rememberSaveable { mutableIntStateOf(0) }
-                        Scaffold(
-                            bottomBar = {
-                                NavigationBar(containerColor = AstraColors.Panel) {
-                                    NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = {}, label = { Text("Camera") })
-                                    NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = {}, label = { Text("Hardware") })
-                                }
-                            },
-                        ) { pad ->
-                            Box(Modifier.padding(pad).fillMaxSize()) {
-                                if (tab == 0) CameraScreen(viewModel<CameraViewModel>()) else ProbeScreen(viewModel<ProbeViewModel>())
-                            }
+                        var screen by remember { mutableStateOf(Screen.CAMERA) }
+                        BackHandler(enabled = screen != Screen.CAMERA) { screen = Screen.CAMERA }
+                        when (screen) {
+                            Screen.CAMERA -> CameraScreen(viewModel<CameraViewModel>()) { screen = it }
+                            Screen.GALLERY -> GalleryScreen { screen = Screen.CAMERA }
+                            Screen.HARDWARE -> ProbeScreen(viewModel<ProbeViewModel>()) { screen = Screen.CAMERA }
                         }
                     } else {
                         Column(
@@ -76,6 +69,22 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+    }
+
+    /** Development aid: an uncaught crash leaves a log in Download/ASTRA experimental log/. */
+    private fun installCrashLogger() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            try {
+                val l = ExperimentLog.begin(applicationContext, "crash")
+                l.log("Thread: ${thread.name}")
+                l.log(error.stackTraceToString())
+                l.finish("CRASH")
+            } catch (ex: Throwable) {
+                // never block the original handler
+            }
+            previous?.uncaughtException(thread, error)
         }
     }
 }

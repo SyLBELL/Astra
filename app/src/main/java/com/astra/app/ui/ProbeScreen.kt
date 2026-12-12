@@ -37,14 +37,15 @@ import com.astra.app.camera.RawTestResult
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ProbeScreen(vm: ProbeViewModel) {
+fun ProbeScreen(vm: ProbeViewModel, onBack: () -> Unit) {
     val s by vm.state.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { if (s.cameras.isEmpty()) vm.probe() }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("ASTRA hardware profile") },
+                title = { Text("Hardware profile") },
+                navigationIcon = { TextButton(onClick = onBack) { Text("Camera") } },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = AstraColors.Sky),
                 actions = {
                     TextButton(onClick = { vm.probe() }) { Text("Rescan") }

@@ -15,7 +15,10 @@ import android.os.HandlerThread
 import android.os.SystemClock
 import android.util.Size
 import android.view.Surface
+import com.astra.app.device.ExperimentLog
 import com.astra.app.device.PublicStorage
+import com.astra.app.device.RunLog
+import com.astra.app.device.readDeviceInfo
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -23,6 +26,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executor
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.math.abs
@@ -78,6 +83,10 @@ data class EngineState(
     val error: String? = null,
     val lastSaved: String? = null,
     val jpegSupported: Boolean = false,
+    /** True while a file is being written after the exposure finished (the sensor is free again). */
+    val saving: Boolean = false,
+    val captureStartMs: Long = 0L,
+    val captureDurationMs: Long = 0L,
 )
 
 /** Images are valid only inside the callback; the engine closes them afterwards. */
@@ -188,6 +197,11 @@ class CameraEngine(private val context: Context, val cameraId: String) {
     private var pendingJpeg: Image? = null
     private var pendingResult: TotalCaptureResult? = null
     private var captureT0 = 0L
+    @Volatile private var sensorBusy = false
+    private var ioExecutor: ExecutorService? = null
+    private var sessionLog: RunLog? = null
+    private var sessionLogged = false
+    private var errorLogs = 0
     private val timeoutRunnable = Runnable { abortCapture("Capture timed out: the HAL did not return the frame.") }
 
     private fun pickSize(sizes: Array<Size>?, maxW: Int, maxH: Int): Size {
@@ -224,6 +238,14 @@ class CameraEngine(private val context: Context, val cameraId: String) {
             handler = h
         }
         previewSurface = surface
+        ioExecutor = Executors.newSingleThreadExecutor()
+        sessionLog = ExperimentLog.begin(context, "camera_session").also { l ->
+            l.log("Camera $cameraId, sensor orientation $sensorOrientation")
+            l.log("Sizes: preview ${previewSize.width}x${previewSize.height}, analysis ${analysisSize.width}x${analysisSize.height}, " +
+                "RAW ${rawSize.width}x${rawSize.height}, JPEG ${jpegSize?.let { "${it.width}x${it.height}" } ?: "none"}")
+            l.log("Limits: $limits")
+            l.log("Optics: pitch ${optics.pitchUm} um, focal ${optics.focalMm} mm, f/${optics.aperture}, black $blackLevel, white $whiteLevel")
+        }
         rawReader = ImageReader.newInstance(rawSize.width, rawSize.height, ImageFormat.RAW_SENSOR, 2).also { r ->
             r.setOnImageAvailableListener({ reader ->
                 val im = try { reader.acquireNextImage() } catch (e: Exception) { null }
@@ -277,6 +299,9 @@ class CameraEngine(private val context: Context, val cameraId: String) {
         runCatching { pendingJpeg?.close() }; pendingJpeg = null
         pendingResult = null
         runCatching { previewSurface?.release() }; previewSurface = null
+        runCatching { ioExecutor?.shutdown() }; ioExecutor = null
+        sensorBusy = false
+        sessionLog = null
         t.quitSafely()
         state.update { EngineState(lastSaved = it.lastSaved) }
         analysis.value = null
@@ -285,6 +310,12 @@ class CameraEngine(private val context: Context, val cameraId: String) {
 
     private fun fail(msg: String) {
         state.update { it.copy(ready = false, capturing = false, message = null, error = msg) }
+        if (errorLogs++ < 5) {
+            val l = sessionLog ?: ExperimentLog.begin(context, "camera_error")
+            l.log(msg)
+            l.finish("FAILED")
+            sessionLog = null
+        }
     }
 
     private fun createSession(d: CameraDevice, withJpeg: Boolean) {
@@ -299,10 +330,18 @@ class CameraEngine(private val context: Context, val cameraId: String) {
                     if (handler == null) { s.close(); return }
                     session = s
                     state.update { it.copy(ready = true, message = null, error = null, jpegSupported = jr != null) }
+                    sessionLog?.let { l ->
+                        l.log("Session configured. JPEG stream: ${jr != null}")
+                        if (!sessionLogged) { sessionLogged = true; l.finish("OK") }
+                    }
+                    sessionLog = null
                     applyRepeating()
                 }
                 override fun onConfigureFailed(s: CameraCaptureSession) {
-                    if (jr != null) createSession(d, withJpeg = false) // HAL refused 4 streams: drop JPEG
+                    if (jr != null) {
+                        sessionLog?.log("HAL rejected the 4-stream combination with JPEG; retrying with 3 streams")
+                        createSession(d, withJpeg = false) // HAL refused 4 streams: drop JPEG
+                    }
                     else fail("The HAL rejected the preview + analysis + RAW stream combination.")
                 }
             },
@@ -353,7 +392,7 @@ class CameraEngine(private val context: Context, val cameraId: String) {
         val s = session ?: return
         val surf = previewSurface ?: return
         val yuv = yuvReader ?: return
-        if (job != null) return
+        if (sensorBusy) return
         try {
             val req = d.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                 addTarget(surf)
@@ -391,9 +430,15 @@ class CameraEngine(private val context: Context, val cameraId: String) {
             pendingRaw = null
             pendingJpeg = null
             pendingResult = null
-            state.update { it.copy(capturing = true, error = null, message = label) }
+            sensorBusy = true
+            captureT0 = SystemClock.elapsedRealtime()
+            state.update {
+                it.copy(capturing = true, error = null, message = label,
+                    captureStartMs = captureT0, captureDurationMs = st.exposureNs / 1_000_000L)
+            }
             try {
-                s!!.stopRepeating()
+                // The preview keeps running: the still request is queued ahead of it and the preview
+                // resumes by itself, so there is no stop/restart gap after the shot.
                 val req = d!!.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
                     if (wantRaw) addTarget(rr!!.surface)
                     if (wantJpeg) {
@@ -404,8 +449,7 @@ class CameraEngine(private val context: Context, val cameraId: String) {
                     applyManual(this, st, preview = false, rawQuality = wantRaw)
                 }.build()
                 h.postDelayed(timeoutRunnable, st.exposureNs / 1_000_000L + 20_000L)
-                captureT0 = SystemClock.elapsedRealtime()
-                s.capture(req, object : CameraCaptureSession.CaptureCallback() {
+                s!!.capture(req, object : CameraCaptureSession.CaptureCallback() {
                     override fun onCaptureCompleted(sess: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
                         pendingResult = result
                         tryFinish()
@@ -430,16 +474,24 @@ class CameraEngine(private val context: Context, val cameraId: String) {
         pendingRaw = null
         pendingJpeg = null
         pendingResult = null
-        try {
-            j.onDone(out, null)
-        } catch (e: Exception) {
-            state.update { it.copy(error = "Processing failed: ${e.message}") }
-        }
-        runCatching { out.raw?.close() }
-        runCatching { out.jpeg?.close() }
         job = null
-        state.update { it.copy(capturing = false, message = null) }
-        applyRepeating()
+        sensorBusy = false
+        state.update { it.copy(capturing = false, saving = true, message = null) }
+        applyRepeating() // preview resumes immediately; the file is written on a separate thread
+        val work = Runnable {
+            try {
+                j.onDone(out, null)
+            } catch (e: Exception) {
+                state.update { it.copy(error = "Processing failed: ${e.message}") }
+            }
+            runCatching { out.raw?.close() }
+            runCatching { out.jpeg?.close() }
+            state.update { it.copy(saving = false) }
+        }
+        val ex = ioExecutor
+        if (ex != null) {
+            try { ex.execute(work) } catch (e: Exception) { work.run() }
+        } else work.run()
     }
 
     private fun abortCapture(msg: String) {
@@ -451,6 +503,7 @@ class CameraEngine(private val context: Context, val cameraId: String) {
         pendingResult = null
         val j = job
         job = null
+        sensorBusy = false
         state.update { it.copy(capturing = false, message = null, error = msg) }
         applyRepeating()
         runCatching { j?.onDone?.invoke(null, msg) }
@@ -478,18 +531,36 @@ class CameraEngine(private val context: Context, val cameraId: String) {
         val st = settings
         val wantRaw = format != CaptureFormat.JPEG
         val wantJpeg = format != CaptureFormat.RAW
-        val label = "Capturing %.1f s %s. Keep the phone still.".format(
+        val label = "Exposing %.1f s (%s). Keep the phone still.".format(
             st.exposureNs / 1e9, format.name.replace('_', '+'))
+        val log = ExperimentLog.begin(context, "capture")
+        log.log("Request: ${format.name}, shutter %.3f s, ISO %d, focus %.3f D, preview zoom %.1fx".format(
+            st.exposureNs / 1e9, st.iso, st.focusDiopters, st.zoom))
+        log.log("Device before: ${readDeviceInfo(context)}")
         startCapture(st, wantRaw, wantJpeg, label) { out, err ->
             if (out == null) {
                 state.update { it.copy(error = err) }
+                log.log("Capture did not complete: $err")
+                log.finish("FAILED")
                 return@startCapture
             }
-            val base = "ASTRA_${stamp()}_${st.exposureNs / 1_000_000}ms_ISO${st.iso}"
-            val saved = ArrayList<String>()
-            out.raw?.let { saved += saveDng(it, out.result, "$base.dng") }
-            out.jpeg?.let { saved += saveJpeg(it, "$base.jpg") }
-            state.update { it.copy(lastSaved = saved.joinToString("  +  ")) }
+            try {
+                val r = out.result
+                log.log("HAL result: exposure ${r.get(CaptureResult.SENSOR_EXPOSURE_TIME)} ns, ISO ${r.get(CaptureResult.SENSOR_SENSITIVITY)}, " +
+                    "frame duration ${r.get(CaptureResult.SENSOR_FRAME_DURATION)} ns, focus ${r.get(CaptureResult.LENS_FOCUS_DISTANCE)} D, wall ${out.wallMs} ms")
+                val base = "ASTRA_${stamp()}_${st.exposureNs / 1_000_000}ms_ISO${st.iso}"
+                val saved = ArrayList<String>()
+                out.raw?.let { saved += saveDng(it, r, "$base.dng") }
+                out.jpeg?.let { saved += saveJpeg(it, "$base.jpg") }
+                state.update { it.copy(lastSaved = saved.joinToString("  +  ")) }
+                log.log("Saved: ${saved.joinToString(" | ")}")
+                log.log("Device after: ${readDeviceInfo(context)}")
+                log.finish("OK")
+            } catch (e: Exception) {
+                log.log(e.stackTraceToString())
+                log.finish("FAILED: ${e.message}")
+                throw e
+            }
         }
     }
 
