@@ -12,7 +12,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,22 +22,22 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +46,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
@@ -56,6 +57,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.astra.app.CameraViewModel
 import com.astra.app.camera.Analysis
 import com.astra.app.camera.Names
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.ln
@@ -69,7 +72,7 @@ private val SHUTTER_SEC = listOf(
 private val ISO_STOPS = listOf(50, 100, 200, 400, 640, 800, 1000, 1250, 1600, 2000, 3200, 6400, 10240)
 
 private enum class Param(val title: String) {
-    SHUTTER("Shutter"), ISO("ISO"), FOCUS("Focus"), WB("WB"), ZOOM("Zoom")
+    SHUTTER("Shutter"), ISO("ISO"), FOCUS("Focus"), ZOOM("Zoom")
 }
 
 private class SliderSpec(
@@ -87,17 +90,11 @@ private fun fmtShutter(ns: Long): String {
     } else "1/${(1.0 / s).roundToInt()}"
 }
 
-private fun wbShort(mode: Int): String = when (Names.of(mode, Names.AWB)) {
-    "AUTO" -> "auto"
-    "INCANDESCENT" -> "tungsten"
-    "FLUORESCENT" -> "fluor."
-    "WARM_FLUORESCENT" -> "warm fl."
-    "DAYLIGHT" -> "daylight"
-    "CLOUDY_DAYLIGHT" -> "cloudy"
-    "TWILIGHT" -> "twilight"
-    "SHADE" -> "shade"
-    else -> Names.of(mode, Names.AWB).lowercase()
-}
+private fun nearestIdx(stops: List<Long>, v: Long): Int =
+    stops.indices.minByOrNull { abs(ln(stops[it].toDouble() / v)) } ?: 0
+
+private fun nearestIdxI(stops: List<Int>, v: Int): Int =
+    stops.indices.minByOrNull { abs(ln(stops[it].toDouble() / v)) } ?: 0
 
 @Composable
 fun CameraScreen(vm: CameraViewModel) {
@@ -132,13 +129,12 @@ fun CameraScreen(vm: CameraViewModel) {
             add(Param.SHUTTER)
             add(Param.ISO)
             if (lim.minFocusDiopters > 0f) add(Param.FOCUS)
-            if (lim.awbModes.size > 1) add(Param.WB)
             if (lim.zoomMax > 1.01f) add(Param.ZOOM)
         }
     }
     val (pvExp, pvIso) = engine.previewParams(s)
-    val sIdx = shutterStops.indices.minByOrNull { abs(ln(shutterStops[it].toDouble() / s.exposureNs)) } ?: 0
-    val iIdx = isoStops.indices.minByOrNull { abs(ln(isoStops[it].toDouble() / s.iso)) } ?: 0
+    val sIdx = nearestIdx(shutterStops, s.exposureNs)
+    val iIdx = nearestIdxI(isoStops, s.iso)
     val focusT = if (lim.minFocusDiopters > 0f) sqrt(s.focusDiopters / lim.minFocusDiopters).coerceIn(0f, 1f) else 0f
 
     Column(Modifier.fillMaxSize()) {
@@ -255,7 +251,6 @@ fun CameraScreen(vm: CameraViewModel) {
                     Param.SHUTTER -> fmtShutter(shutterStops[sIdx])
                     Param.ISO -> "${isoStops[iIdx]}"
                     Param.FOCUS -> if (s.focusDiopters < 0.005f) "inf" else "%.0f cm".format(100f / s.focusDiopters)
-                    Param.WB -> wbShort(s.awbMode)
                     Param.ZOOM -> "%.1fx".format(s.zoom)
                 }
                 Column(
@@ -270,50 +265,48 @@ fun CameraScreen(vm: CameraViewModel) {
             }
         }
 
-        // 2) one slider (or the white balance chips) for the selected item
-        val spec: SliderSpec? = when (selected) {
+        // 2) one slider with big outlined -/+ buttons (hold to repeat), grouped toward the centre
+        val spec: SliderSpec = when (selected) {
             Param.SHUTTER -> SliderSpec(sIdx.toFloat(), 0f..(shutterStops.size - 1).toFloat(), shutterStops.size - 2,
                 { v -> vm.update { c -> c.copy(exposureNs = shutterStops[v.roundToInt()]) } },
-                { d -> vm.update { c -> c.copy(exposureNs = shutterStops[(sIdx + d).coerceIn(0, shutterStops.size - 1)]) } })
+                { d ->
+                    vm.update { c ->
+                        val i = (nearestIdx(shutterStops, c.exposureNs) + d).coerceIn(0, shutterStops.size - 1)
+                        c.copy(exposureNs = shutterStops[i])
+                    }
+                })
             Param.ISO -> SliderSpec(iIdx.toFloat(), 0f..(isoStops.size - 1).toFloat(), isoStops.size - 2,
                 { v -> vm.update { c -> c.copy(iso = isoStops[v.roundToInt()]) } },
-                { d -> vm.update { c -> c.copy(iso = isoStops[(iIdx + d).coerceIn(0, isoStops.size - 1)]) } })
+                { d ->
+                    vm.update { c ->
+                        val i = (nearestIdxI(isoStops, c.iso) + d).coerceIn(0, isoStops.size - 1)
+                        c.copy(iso = isoStops[i])
+                    }
+                })
             Param.FOCUS -> SliderSpec(focusT, 0f..1f, 0,
                 { v -> vm.update { c -> c.copy(focusDiopters = lim.minFocusDiopters * v * v) } },
                 { d ->
-                    val t = (focusT + d * 0.01f).coerceIn(0f, 1f)
-                    vm.update { c -> c.copy(focusDiopters = lim.minFocusDiopters * t * t) }
+                    vm.update { c ->
+                        val t = (sqrt(c.focusDiopters / lim.minFocusDiopters) + d * 0.01f).coerceIn(0f, 1f)
+                        c.copy(focusDiopters = lim.minFocusDiopters * t * t)
+                    }
                 })
             Param.ZOOM -> SliderSpec(s.zoom, 1f..lim.zoomMax, 0,
                 { v -> vm.update { c -> c.copy(zoom = v) } },
                 { d -> vm.update { c -> c.copy(zoom = (c.zoom + d * 0.5f).coerceIn(1f, lim.zoomMax)) } })
-            Param.WB -> null
         }
-        Box(Modifier.fillMaxWidth().height(52.dp), contentAlignment = Alignment.Center) {
-            if (spec != null) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { spec.onStep(-1) }, modifier = Modifier.width(56.dp)) {
-                        Text("-", style = MaterialTheme.typography.titleLarge)
-                    }
-                    Slider(
-                        value = spec.pos, onValueChange = spec.onChange, valueRange = spec.range,
-                        steps = spec.steps.coerceAtLeast(0), modifier = Modifier.weight(1f),
-                    )
-                    TextButton(onClick = { spec.onStep(1) }, modifier = Modifier.width(56.dp)) {
-                        Text("+", style = MaterialTheme.typography.titleLarge)
-                    }
-                }
-            } else {
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    lim.awbModes.forEach { m ->
-                        FilterChip(selected = s.awbMode == m,
-                            onClick = { vm.update { c -> c.copy(awbMode = m) } },
-                            label = { Text(wbShort(m)) })
-                    }
-                }
+        Box(Modifier.fillMaxWidth().height(56.dp), contentAlignment = Alignment.Center) {
+            Row(
+                Modifier.fillMaxWidth(0.82f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                StepButton("\u2212") { spec.onStep(-1) }
+                Slider(
+                    value = spec.pos, onValueChange = spec.onChange, valueRange = spec.range,
+                    steps = spec.steps.coerceAtLeast(0), modifier = Modifier.weight(1f),
+                )
+                StepButton("+") { spec.onStep(1) }
             }
         }
 
@@ -335,6 +328,36 @@ fun CameraScreen(vm: CameraViewModel) {
         ) {
             Text(if (es.capturing) "Capturing" else "Capture RAW  ${fmtShutter(s.exposureNs)}  ISO ${s.iso}")
         }
+    }
+}
+
+/** Outlined stepper button: one tap = one step, press and hold = keeps stepping. */
+@Composable
+private fun StepButton(label: String, onStep: () -> Unit) {
+    val current by rememberUpdatedState(onStep)
+    val scope = rememberCoroutineScope()
+    Box(
+        Modifier.size(width = 56.dp, height = 46.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xFF151823))
+            .border(1.5.dp, Color(0xFF6B7080), RoundedCornerShape(12.dp))
+            .pointerInput(Unit) {
+                detectTapGestures(onPress = {
+                    current()
+                    val repeat = scope.launch {
+                        delay(400)
+                        while (true) {
+                            current()
+                            delay(80)
+                        }
+                    }
+                    tryAwaitRelease()
+                    repeat.cancel()
+                })
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, style = MaterialTheme.typography.titleLarge, color = AstraColors.Ink)
     }
 }
 
