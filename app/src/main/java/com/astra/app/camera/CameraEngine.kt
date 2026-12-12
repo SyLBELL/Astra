@@ -129,6 +129,7 @@ class CameraEngine(private val context: Context, val cameraId: String) {
     private var rawReader: ImageReader? = null
     private var yuvReader: ImageReader? = null
     private var previewSurface: Surface? = null
+    private var peakEma: FloatArray? = null
 
     @Volatile private var settings = ManualSettings()
     private var captureSettings = ManualSettings()
@@ -207,6 +208,7 @@ class CameraEngine(private val context: Context, val cameraId: String) {
         capturing = false
         state.update { EngineState(lastSaved = it.lastSaved) }
         analysis.value = null
+        peakEma = null
     }
 
     private fun fail(msg: String) {
@@ -415,8 +417,15 @@ class CameraEngine(private val context: Context, val cameraId: String) {
             var acc = 0f
             for (i in top until sorted.size) acc += sorted[i]
             val sharp = acc / (sorted.size - top)
-            val thr = max(60f, sorted[sorted.size - 1 - sorted.size / 20] * 0.6f)
-            val peak = BooleanArray(lap.size) { lap[it] >= thr }
+            // Calm peaking: only the sharpest ~2.5% of cells (and never below an absolute floor),
+            // and a cell must stay sharp across consecutive frames before it is shown.
+            val thr = max(90f, sorted[sorted.size - 1 - sorted.size / 40])
+            val ema = peakEma?.takeIf { it.size == lap.size } ?: FloatArray(lap.size).also { peakEma = it }
+            val peak = BooleanArray(lap.size)
+            for (i in lap.indices) {
+                ema[i] = ema[i] * 0.6f + (if (lap[i] >= thr) 0.4f else 0f)
+                peak[i] = ema[i] > 0.55f
+            }
 
             analysis.value = Analysis(
                 histogram = hist,
