@@ -46,9 +46,20 @@ object StarDetector {
         }
         sample.sort()
         val bg = sample[k / 2]
-        for (i in 0 until k) sample[i] = abs(sample[i] - bg)
-        sample.sort()
-        val sigma = max(1.4826f * sample[k / 2], 0.5f)
+        // Noise from differences of neighbouring pixels: smooth scene structure cancels out, so this
+        // measures pixel noise instead of scene contrast. MAD of a difference of two samples = 0.9539 sigma.
+        var m = 0
+        var ny = 0
+        while (ny < h) {
+            var nx = 0
+            while (nx + 1 < w) {
+                sample[m++] = abs(luma[ny * w + nx] - luma[ny * w + nx + 1])
+                nx += step
+            }
+            ny += step
+        }
+        java.util.Arrays.sort(sample, 0, m)
+        val sigma = max(1.0485f * sample[m / 2], 0.5f)
         val thr = bg + max(sigmaK * sigma, minPeakAbove)
 
         // Local maxima (strict against earlier neighbours, non-strict against later ones).

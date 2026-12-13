@@ -71,6 +71,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.astra.app.CameraViewModel
 import com.astra.app.CheckUi
@@ -144,9 +146,12 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
         view.keepScreenOn = true
         onDispose {
             view.keepScreenOn = false
-            engine.stop()
+            engine.detach()
         }
     }
+    // The camera must be released when the app is not visible and re-opened when it comes back.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { engine.note("lifecycle ON_STOP"); engine.stop() }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { engine.note("lifecycle ON_START"); engine.start() }
 
     // exposure countdown
     var nowMs by remember { mutableLongStateOf(0L) }
@@ -196,12 +201,11 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
                         TextureView(ctx).apply {
                             surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                                 override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
-                                    st.setDefaultBufferSize(engine.previewSize.width, engine.previewSize.height)
-                                    engine.start(Surface(st))
+                                    engine.attach(st)
                                 }
                                 override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
                                 override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
-                                    engine.stop()
+                                    engine.detach()
                                     return true
                                 }
                                 override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
@@ -342,8 +346,19 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
                         current = "${fmtShutter(s.exposureNs)}  ISO ${s.iso}", modifier = Modifier.align(Alignment.BottomCenter),
                     )
                 }
-                if (!es.ready && es.error == null) {
-                    Text(es.message ?: "Starting camera", Modifier.align(Alignment.Center), color = AstraColors.Dim)
+                if (!es.ready) {
+                    Column(
+                        Modifier.align(Alignment.Center).padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            es.error ?: es.message ?: "Starting camera",
+                            color = if (es.error != null) AstraColors.Amber else AstraColors.Dim,
+                            textAlign = TextAlign.Center,
+                        )
+                        if (es.error != null) OutlinedButton(onClick = { engine.restart() }) { Text("Restart camera") }
+                    }
                 }
             }
         }

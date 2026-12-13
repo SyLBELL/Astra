@@ -47,7 +47,7 @@ data class CheckUi(
     val recIso: Int? = null,
 )
 
-private class FocusSample(val d: Float, val energy: Float, val sharp: Float, val stars: Int)
+private class FocusSample(val d: Float, val hfr: Float?, val sharp: Float, val stars: Int)
 
 class CameraViewModel(app: Application) : AndroidViewModel(app) {
     val engine: CameraEngine
@@ -68,8 +68,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
 
     private var showStars = false
     private var zoomBeforeFocus = 1f
-    private var bestScore = 0f
-    private var bestDiopters = 0f
+    // best score per metric: [0] = star HFR (1/HFR), [1] = image sharpness fallback
+    private val bestScore = FloatArray(2)
+    private val bestDiop = FloatArray(2)
     private val history = ArrayDeque<Float>()
     private var sweepJob: Job? = null
     private var checkJob: Job? = null
@@ -135,13 +136,14 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             _focus.update { it.copy(message = null) }
         }
         _mode.value = m
+        engine.note("mode $m")
         engine.setStarDetection(showStars || m == Mode.FOCUS)
     }
 
     // ------------------------------------------------------------------ Star Focus Assistant
 
     fun resetPeak() {
-        bestScore = 0f
+        bestScore.fill(0f)
         history.clear()
         _focus.update { it.copy(quality = 0f, bestDiopters = null, history = emptyList()) }
     }
@@ -151,25 +153,32 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         resetPeak()
     }
 
+    /** Median HFR (analysis pixels) of the brightest unsaturated sources, or null if there are fewer than 3. */
+    private fun starHfr(a: Analysis): Float? {
+        val usable = a.stars.filter { !it.saturated }.sortedByDescending { it.peak }.take(8)
+        return if (usable.size >= 3) usable.map { it.hfr }.sorted()[usable.size / 2] else null
+    }
+
     private fun onAnalysis(a: Analysis?) {
         if (a == null || _mode.value != Mode.FOCUS) return
         val st = _settings.value
-        val scale = engine.sensorPxPerAnalysisPx(st.zoom)
-        val usable = a.stars.filter { !it.saturated }.sortedByDescending { it.peak }.take(5)
-        val hfr = if (usable.isEmpty()) null else usable.map { it.hfr }.sorted()[usable.size / 2] * scale
-        val score = if (a.stars.isEmpty()) 0f else a.energy
-        if (score > bestScore) {
-            bestScore = score
-            bestDiopters = st.focusDiopters
+        val hfr = starHfr(a)
+        val k = if (hfr != null) 0 else 1
+        val score = if (hfr != null) 1f / hfr else a.sharpness
+        if (score > bestScore[k]) {
+            bestScore[k] = score
+            bestDiop[k] = st.focusDiopters
         }
-        history.addLast(score)
+        val q = if (bestScore[k] > 0f) (score / bestScore[k]).coerceIn(0f, 1f) else 0f
+        history.addLast(q)
         while (history.size > 60) history.removeFirst()
+        val scale = engine.sensorPxPerAnalysisPx(st.zoom)
         _focus.update {
             it.copy(
                 stars = a.stars.size,
-                hfrPx = hfr,
-                quality = if (bestScore > 0f) (score / bestScore).coerceIn(0f, 1f) else 0f,
-                bestDiopters = if (bestScore > 0f) bestDiopters else null,
+                hfrPx = hfr?.times(scale),
+                quality = q,
+                bestDiopters = if (bestScore[k] > 0f) bestDiop[k] else null,
                 history = history.toList(),
             )
         }
@@ -187,11 +196,11 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             return null
         }
         val second = nextFrame(settled.frameId + 2, 5_000) ?: settled
-        val sample = FocusSample(
-            d, (settled.energy + second.energy) / 2f, (settled.sharpness + second.sharpness) / 2f,
-            maxOf(settled.stars.size, second.stars.size),
-        )
-        log.log("%s d=%.3f D energy=%.1f sharp=%.1f stars=%d".format(phase, d, sample.energy, sample.sharp, sample.stars))
+        val h1 = starHfr(settled)
+        val h2 = starHfr(second)
+        val hfr = when { h1 != null && h2 != null -> (h1 + h2) / 2f; else -> h1 ?: h2 }
+        val sample = FocusSample(d, hfr, (settled.sharpness + second.sharpness) / 2f, maxOf(settled.stars.size, second.stars.size))
+        log.log("%s d=%.3f D hfr=%s sharp=%.1f sources=%d".format(phase, d, hfr?.let { "%.2f".format(it) } ?: "-", sample.sharp, sample.stars))
         return sample
     }
 
@@ -224,9 +233,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     _focus.update { it.copy(message = "Sweep failed: the camera returned too few frames.") }
                     return@launch
                 }
-                val useEnergy = coarse.maxOf { it.stars } >= 2
-                log.log("Metric: ${if (useEnergy) "star energy" else "image sharpness"}")
-                fun value(s: FocusSample): Float = if (useEnergy) s.energy else s.sharp
+                val useStars = coarse.count { it.hfr != null } * 10 >= coarse.size * 7
+                log.log("Metric: ${if (useStars) "star HFR" else "image sharpness"} (HFR available in ${coarse.count { it.hfr != null }}/${coarse.size} coarse samples)")
+                fun value(s: FocusSample): Float = if (useStars) (s.hfr?.let { 1f / it } ?: 0f) else s.sharp
                 val c0 = coarse.maxByOrNull { value(it) }!!
                 log.log("Coarse best: %.3f D".format(c0.d))
                 val step = maxD / 10f
@@ -242,11 +251,11 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 val contrast = if (median > 0f) value(best) / median else 0f
                 update(force = true) { it.copy(focusDiopters = best.d) }
                 resetPeak()
-                val noStars = all.maxOf { it.stars } == 0
+                val noStars = !useStars
                 val msg = when {
-                    noStars -> "No stars found. Aim at bright stars or raise ISO/shutter, then repeat. Using image sharpness only."
+                    noStars -> "Too few unsaturated stars for HFR, used image sharpness: best %.3f D (contrast %.1fx). Aim at bright stars for a reliable result.".format(best.d, contrast)
                     contrast < 1.2f -> "Best focus %.3f D, but the peak is weak. Repeat on a brighter star.".format(best.d)
-                    else -> "Best focus %.3f D (%s). Peak %.1fx the median.".format(best.d, if (useEnergy) "star energy" else "sharpness", contrast)
+                    else -> "Best focus %.3f D (%s). Peak %.1fx the median.".format(best.d, if (useStars) "star HFR" else "sharpness", contrast)
                 }
                 outcome = "OK: $msg"
                 _focus.update { it.copy(message = msg) }

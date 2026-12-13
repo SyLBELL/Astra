@@ -12,6 +12,7 @@ import android.media.ImageReader
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Size
 import android.view.Surface
@@ -202,6 +203,16 @@ class CameraEngine(private val context: Context, val cameraId: String) {
     private var sessionLog: RunLog? = null
     private var sessionLogged = false
     private var errorLogs = 0
+    private var texture: SurfaceTexture? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var analysisThread: HandlerThread? = null
+    private var analysisHandler: Handler? = null
+    @Volatile private var lastAnalysisMs = 0L
+    @Volatile private var applyScheduled = false
+    private var autoRestarts = 0
+    private var lastRestartMs = 0L
+    private val createdAt = SystemClock.elapsedRealtime()
+    private val events = java.util.ArrayDeque<String>()
     private val timeoutRunnable = Runnable { abortCapture("Capture timed out: the HAL did not return the frame.") }
 
     private fun pickSize(sizes: Array<Size>?, maxW: Int, maxH: Int): Size {
@@ -227,8 +238,39 @@ class CameraEngine(private val context: Context, val cameraId: String) {
 
     // ---------------------------------------------------------------- lifecycle
 
+    /** Short breadcrumb trail (settings changes, lifecycle, captures) written into error logs. */
+    fun note(msg: String) {
+        synchronized(events) {
+            events.addLast("t=%d %s".format(SystemClock.elapsedRealtime() - createdAt, msg))
+            while (events.size > 40) events.removeFirst()
+        }
+    }
+
+    fun attach(st: SurfaceTexture) {
+        texture = st
+        start()
+    }
+
+    fun detach() {
+        texture = null
+        stop()
+    }
+
+    fun restart() {
+        note("restart requested")
+        stop()
+        start()
+    }
+
+    /** Starts the camera on the attached preview texture. Safe to call repeatedly. */
+    fun start() {
+        val t = texture ?: return
+        t.setDefaultBufferSize(previewSize.width, previewSize.height)
+        startWith(Surface(t))
+    }
+
     @SuppressLint("MissingPermission")
-    fun start(surface: Surface) {
+    private fun startWith(surface: Surface) {
         val h: Handler
         synchronized(this) {
             if (thread != null) return
@@ -264,9 +306,26 @@ class CameraEngine(private val context: Context, val cameraId: String) {
                 }, h)
             }
         }
+        val at = HandlerThread("astra-analysis").also { it.start() }
+        analysisThread = at
+        analysisHandler = Handler(at.looper)
         yuvReader = ImageReader.newInstance(analysisSize.width, analysisSize.height, ImageFormat.YUV_420_888, 3).also { r ->
-            r.setOnImageAvailableListener({ reader -> analyze(reader) }, h)
+            // Analysis runs on its own thread and at most ~10 fps, so camera callbacks never queue up behind it.
+            r.setOnImageAvailableListener({ reader ->
+                try {
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - lastAnalysisMs < 100) {
+                        reader.acquireLatestImage()?.close()
+                    } else {
+                        lastAnalysisMs = now
+                        analyze(reader)
+                    }
+                } catch (e: Exception) {
+                    // reader closed while analysing
+                }
+            }, analysisHandler)
         }
+        note("start camera $cameraId")
         state.update { it.copy(ready = false, error = null, message = "Opening camera $cameraId") }
         try {
             manager.openCamera(cameraId, object : CameraDevice.StateCallback() {
@@ -276,7 +335,18 @@ class CameraEngine(private val context: Context, val cameraId: String) {
                     createSession(d, withJpeg = true)
                 }
                 override fun onDisconnected(d: CameraDevice) { d.close(); fail("Camera disconnected (another app may be using it).") }
-                override fun onError(d: CameraDevice, error: Int) { d.close(); fail("Camera error $error") }
+                override fun onError(d: CameraDevice, error: Int) {
+                    d.close()
+                    val name = when (error) {
+                        CameraDevice.StateCallback.ERROR_CAMERA_IN_USE -> "CAMERA_IN_USE"
+                        CameraDevice.StateCallback.ERROR_MAX_CAMERAS_IN_USE -> "MAX_CAMERAS_IN_USE"
+                        CameraDevice.StateCallback.ERROR_CAMERA_DISABLED -> "CAMERA_DISABLED (policy, or the app lost the foreground)"
+                        CameraDevice.StateCallback.ERROR_CAMERA_DEVICE -> "CAMERA_DEVICE (HAL error)"
+                        CameraDevice.StateCallback.ERROR_CAMERA_SERVICE -> "CAMERA_SERVICE"
+                        else -> "unknown"
+                    }
+                    fail("Camera error $error: $name")
+                }
             }, h)
         } catch (e: Exception) {
             fail("Cannot open camera: ${e.message}")
@@ -300,6 +370,8 @@ class CameraEngine(private val context: Context, val cameraId: String) {
         pendingResult = null
         runCatching { previewSurface?.release() }; previewSurface = null
         runCatching { ioExecutor?.shutdown() }; ioExecutor = null
+        runCatching { analysisThread?.quitSafely() }; analysisThread = null; analysisHandler = null
+        note("stop camera")
         sensorBusy = false
         sessionLog = null
         t.quitSafely()
@@ -310,11 +382,32 @@ class CameraEngine(private val context: Context, val cameraId: String) {
 
     private fun fail(msg: String) {
         state.update { it.copy(ready = false, capturing = false, message = null, error = msg) }
+        note("FAIL: $msg")
+        runCatching { session?.close() }
+        session = null
+        device = null
+        sensorBusy = false
         if (errorLogs++ < 5) {
             val l = sessionLog ?: ExperimentLog.begin(context, "camera_error")
             l.log(msg)
+            l.log("Engine clock now: t=${SystemClock.elapsedRealtime() - createdAt}. Recent events:")
+            synchronized(events) { events.forEach { l.log("  $it") } }
             l.finish("FAILED")
             sessionLog = null
+        }
+        // One automatic retry (at most twice per 30 s) while the preview surface still exists.
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastRestartMs > 30_000) autoRestarts = 0
+        if (texture != null && thread != null && autoRestarts < 2) {
+            autoRestarts++
+            lastRestartMs = now
+            mainHandler.postDelayed({
+                if (texture != null) {
+                    note("auto restart $autoRestarts")
+                    stop()
+                    start()
+                }
+            }, 700)
         }
     }
 
@@ -352,8 +445,22 @@ class CameraEngine(private val context: Context, val cameraId: String) {
     // ---------------------------------------------------------------- requests
 
     fun update(newSettings: ManualSettings) {
+        val old = settings
         settings = newSettings
-        handler?.post { applyRepeating() }
+        if (old.exposureNs != newSettings.exposureNs || old.iso != newSettings.iso || old.zoom != newSettings.zoom ||
+            abs(old.focusDiopters - newSettings.focusDiopters) > 0.05f
+        ) {
+            note("settings exp=%.3fs iso=%d focus=%.2fD zoom=%.1f".format(
+                newSettings.exposureNs / 1e9, newSettings.iso, newSettings.focusDiopters, newSettings.zoom))
+        }
+        val h = handler ?: return
+        if (!applyScheduled) {
+            applyScheduled = true
+            h.postDelayed({
+                applyScheduled = false
+                applyRepeating()
+            }, 50) // coalesces slider drags into at most ~20 request updates per second
+        }
     }
 
     private fun applyManual(b: CaptureRequest.Builder, st: ManualSettings, preview: Boolean, rawQuality: Boolean = false) {
@@ -427,6 +534,7 @@ class CameraEngine(private val context: Context, val cameraId: String) {
                 wantJpeg && (jr == null || !state.value.jpegSupported) -> { onDone(null, "JPEG is not supported together with the other streams."); return@post }
             }
             job = CaptureJob(st, wantRaw, wantJpeg, onDone)
+            note("capture %s exp=%.3fs iso=%d".format(label.take(24), st.exposureNs / 1e9, st.iso))
             pendingRaw = null
             pendingJpeg = null
             pendingResult = null

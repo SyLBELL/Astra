@@ -13,7 +13,7 @@ import java.util.Locale
  */
 object ExperimentLog {
     const val FOLDER = "ASTRA experimental log"
-    const val APP_VERSION = "0.3.0-phase2"
+    const val APP_VERSION = "0.4.0-phase2"
 
     fun begin(context: Context, feature: String): RunLog = RunLog(context.applicationContext, feature)
 }
