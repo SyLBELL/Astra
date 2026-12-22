@@ -37,8 +37,9 @@ Move files from `incoming_raw/` to these exact locations (verify `package` and `
 - **Focus & Streams**: `UNCALIBRATED` focus (use HFR sweeps, not fixed `0.0 D`). `RAW + YUV + JPEG` concurrent streams supported; keep noise reduction and hot-pixel correction `OFF` for astro RAW.
 - **Storage**: Save all DNG, JPEG, MP4, JSON, and logs via `MediaStore` into `Download/ASTRA/` and `Download/ASTRA experimental log/`.
 
-## 4. Build & CI Verification
-Always verify compilation before finishing:
+## 4. Build & Verification Commands
+When modifying code, always verify compilation before finishing a task:
 ```bash
 yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;26.3.11579264" "cmake;3.22.1"
 gradle :app:assembleDebug --no-daemon
