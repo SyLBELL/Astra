@@ -1,23 +1,17 @@
-# ASTRA — Phase 1: Hardware Profiling
+# ASTRA
 
-Detects and reports the real Camera2 capabilities of the device (all logical and physical cameras),
-then verifies RAW/DNG behaviour with a real manual capture.
+Android astrophotography application for manual Camera2 capture, RAW sequences, stacking, startrails, timelapse and observation planning.
 
 ## Build
-1. Android Studio (Ladybug or newer) → Open this folder. Let it create the Gradle wrapper / sync.
-2. Enable USB debugging on the phone, connect, Run `app`.
 
-## Test procedure
-1. Grant camera permission. The app scans all cameras automatically.
-2. On the main camera card, run **Test RAW 1 s**, then **Test RAW <max>** with the phone on a table, lens covered.
-3. Tap **Export report**. Pull files:
-   Files are saved in the phone's `Download/ASTRA/` folder (JSON report + DNGs). No adb needed.
-4. Open the DNG in RawTherapee/darktable/Lightroom to confirm it decodes.
+Use JDK 17, Gradle 8.9, Android SDK 35, NDK 26.3.11579264 and CMake 3.22.1.
 
-## Phase 1 validation checklist
-- RAW + MANUAL_SENSOR present on the main camera?
-- Requested exposure == actual exposure (no "HAL changed exposure" note)?
-- Wall time ≥ exposure time?
-- Largest RAW resolution vs pixel array (binned 12 MP vs 108 MP)?
-- Measured DNG size (feeds storage estimation in Phase 3).
-- Build.MODEL string (update `DeviceProfiles.isInfinixGt30Pro()` if the profile did not match).
+```bash
+gradle :app:assembleDebug --no-daemon
+```
+
+The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. GitHub Actions also publishes the APK as `astra-debug-apk`.
+
+## Contribute
+
+Read [AGENTS.md](AGENTS.md) and [CONTRIBUTING.md](CONTRIBUTING.md). See [project status](docs/PROJECT_STATUS.md), [architecture](docs/ARCHITECTURE.md), [hardware profile](docs/HARDWARE_PROFILE.md) and [testing](docs/TESTING.md). The [original brief](docs/REQUIREMENTS.md) records the initial requirements.

@@ -35,6 +35,8 @@ for m, name in enumerate(["average", "median", "sigma", "weighted", "max"]):
     for (hx, hy) in hot:
         sx_, sy_ = int(hx//2), int(hy//2)
         if 3 < sx_ < sw-3 and 3 < sy_ < sh-3: hotvals.append(g[sy_, sx_] - np.median(g[sy_-3:sy_+4, sx_-3:sx_+4]))
+    if not dev or not hotvals or not np.isfinite(dev).all() or not np.isfinite(hotvals).all() or not np.isfinite(g).all():
+        raise ValueError(f"Invalid stacking output for {name}")
     print(f"{name:9s} star position error (median) {np.median(dev):.2f} px, n={len(dev)}; bg noise std {bgreg.std():.5f}; hot-pixel excess mean {np.mean(hotvals):+.5f} max {np.max(hotvals):+.5f}")
 # single-frame reference noise for comparison
 import subprocess

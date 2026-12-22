@@ -5,3 +5,6 @@ local.properties
 .idea/
 .toolchain/
 app/.cxx/
+.venv/
+__pycache__/
+*.pyc

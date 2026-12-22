@@ -1,0 +1,38 @@
+# Project status
+
+## Evidence
+
+- Integration commit 474607c compiled locally with Kotlin, JNI and C++ for the configured Android ABIs.
+- GitHub Actions run [51113931311](https://github.com/SyLBELL/Astra/actions/runs/51113931311) succeeded on commit 6a554bd and produced the debug APK artifact.
+- Earlier Infinix X6873 observations are recorded below. The newly integrated phases have not been verified on the device in this work.
+
+## Feature status
+
+| Area | Implementation | Verification |
+| --- | --- | --- |
+| Hardware profiling | Camera2 capability reports and RAW tests | Earlier reference-device observations |
+| Camera | Manual shutter, ISO, focus, preview, RAW/JPEG and focus assistant | Build verified; independent controls need further work |
+| Capture | Interval, scheduling, calibration and resource checks | Build verified; device testing pending |
+| Stacking | Average, median, sigma, weighted and maximum methods | Build verified; synthetic regression tests available |
+| Startrail | Maximum, comet, circular and foreground finishing | Build verified; device testing pending |
+| Timelapse | Manual and adaptive capture, MediaCodec/MediaMuxer | Build verified; device testing pending |
+| Observatory | Sun/Moon calculations, weather and planning | Build verified; numerical and live checks remain important |
+| Sessions | Foreground service, Room state, pause and resume | Build verified; interruption recovery needs device testing |
+
+## Reference device observations
+
+The previously tested Infinix X6873 exposed cameras 0 and 1, with 4000 × 3000 RAW, exposures up to 30 s and analog ISO up to 1024. Focus calibration was reported as uncalibrated. These observations apply to the tested unit and firmware. See [hardware profile](HARDWARE_PROFILE.md). Inspect Camera2 and actual capture results on other devices or firmware.
+
+## Open work
+
+- Validate integrated capture, processing and recovery on the reference device.
+- Complete independent camera white balance, exposure compensation and lock controls where supported.
+- Measure full-resolution stacking memory and tune thread limits on the device.
+- Validate presets using real RAW frames and compare output quality.
+- Assess the need for OpenCV, LibRaw and GPU acceleration. Current processing uses custom C++ routines and does not include those libraries.
+
+Update this file with reproducible evidence and distinguish build success from functional and hardware verification.
+
+## Contributor tooling verification
+
+The Android debug build succeeded locally after the documentation and host-test updates. The modified host Java test compiled and the C++ trail test passed a syntax check. The full Linux host suite and its new GitHub Actions workflow remain to be run.
