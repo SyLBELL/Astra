@@ -156,60 +156,96 @@ bool loadFrame(const std::string& path, const Geom& fb, const Calib& cal, Image3
 struct Acc {
     Image3 a, b;               // sum (or max) and sum of squares
     std::vector<float> wt;
-    void init(int w, int h, bool needB) { a = Image3(w, h); if (needB) b = Image3(w, h); wt.assign((size_t)w * h, 0.f); }
+    void init(int w, int h, bool needB, bool needWt = true) {
+        a = Image3(w, h);
+        if (needB) b = Image3(w, h);
+        else { b.d.clear(); b.d.shrink_to_fit(); b.w = b.h = 0; }
+        if (needWt) wt.assign((size_t)w * h, 0.f);
+        else { wt.clear(); wt.shrink_to_fit(); }
+    }
+    void release() {
+        a = Image3();
+        b = Image3();
+        wt.clear();
+        wt.shrink_to_fit();
+    }
     bool ready() const { return a.w > 0; }
 };
 
 enum PassKind { SUM, SUMSQ, SIGMA, MAXP };
 
+// Accumulate directly into a single shared Acc via small per-thread row strips
+// instead of allocating full-resolution Acc and warped buffers per thread.
 void runPass(PassKind kind, const std::vector<int>& idx, std::vector<FrameRec>& fr, const Calib& cal, const Geom& fb, int threads,
-             const Image3* mu, const Image3* sg, float kappa, bool useW, int sw, int sh, Acc& out, double pBase, double pSpan) {
-    std::vector<Acc> accs(threads);
-    std::vector<Image3> src(threads), warped(threads);
+             const Image3* mu, const Image3* sg, float kappa, bool useW, int sw, int sh, Acc& out, double pBase, double pSpan,
+             bool needBOverride = true) {
+    const bool needB = (kind == SUMSQ || kind == SIGMA) && needBOverride;
+    const bool needWt = kind != MAXP;
+    out.init(sw, sh, needB, needWt);
+
+    constexpr int STRIP_ROWS = 64;
+    const int nStrips = (sh + STRIP_ROWS - 1) / STRIP_ROWS;
+    std::vector<std::mutex> stripMutex((size_t)nStrips);
+    std::vector<Image3> src((size_t)threads);
+    std::vector<std::vector<float>> stripBuf((size_t)threads, std::vector<float>((size_t)std::min(sh, STRIP_ROWS) * sw * 3));
     std::atomic<int> done(0);
-    const bool needB = kind == SUMSQ || kind == SIGMA;
+
     parallelFor((int)idx.size(), threads, [&](int k, int tid) {
         FrameRec& f = fr[idx[k]];
-        Acc& ac = accs[tid];
-        if (!ac.ready()) ac.init(sw, sh, needB);
         if (!loadFrame(f.path, fb, cal, src[tid])) throw std::runtime_error("cannot decode " + f.path);
-        if (warped[tid].w != sw) warped[tid] = Image3(sw, sh);
-        warpInto(src[tid], 0, f.xf, sw, 0, sh, warped[tid].d.data());
-        float w = useW ? f.weight : 1.f;
-        const float* v = warped[tid].d.data();
-        size_t n = (size_t)sw * sh;
-        for (size_t i = 0; i < n; i++, v += 3) {
-            if (v[0] != v[0]) continue;
-            switch (kind) {
-                case MAXP: for (int c = 0; c < 3; c++) ac.a.d[3 * i + c] = std::max(ac.a.d[3 * i + c], v[c]); ac.wt[i] = 1; break;
-                case SUM: for (int c = 0; c < 3; c++) ac.a.d[3 * i + c] += w * v[c]; ac.wt[i] += w; break;
-                case SUMSQ: for (int c = 0; c < 3; c++) { ac.a.d[3 * i + c] += w * v[c]; ac.b.d[3 * i + c] += w * v[c] * v[c]; } ac.wt[i] += w; break;
-                case SIGMA: for (int c = 0; c < 3; c++) {
-                        float m = mu->d[3 * i + c], s = std::max(sg->d[3 * i + c], 1e-5f);
-                        if (std::fabs(v[c] - m) <= kappa * s) { ac.a.d[3 * i + c] += w * v[c]; ac.b.d[3 * i + c] += w * v[c] * v[c]; }
-                    }
-                    ac.wt[i] += w; break;
+        const float w = useW ? f.weight : 1.f;
+        float* sbuf = stripBuf[tid].data();
+        for (int s = 0; s < nStrips; s++) {
+            if (!Prog::ok()) return;
+            const int y0 = s * STRIP_ROWS;
+            const int y1 = std::min(sh, y0 + STRIP_ROWS);
+            warpInto(src[tid], 0, f.xf, sw, y0, y1, sbuf);
+            std::lock_guard<std::mutex> lk(stripMutex[s]);
+            const size_t base = (size_t)y0 * sw;
+            const size_t count = (size_t)(y1 - y0) * sw;
+            const float* v = sbuf;
+            for (size_t j = 0; j < count; j++, v += 3) {
+                if (v[0] != v[0]) continue;
+                const size_t i = base + j;
+                switch (kind) {
+                    case MAXP:
+                        for (int c = 0; c < 3; c++) out.a.d[3 * i + c] = std::max(out.a.d[3 * i + c], v[c]);
+                        break;
+                    case SUM:
+                        for (int c = 0; c < 3; c++) out.a.d[3 * i + c] += w * v[c];
+                        out.wt[i] += w;
+                        break;
+                    case SUMSQ:
+                        for (int c = 0; c < 3; c++) {
+                            out.a.d[3 * i + c] += w * v[c];
+                            if (needB) out.b.d[3 * i + c] += w * v[c] * v[c];
+                        }
+                        out.wt[i] += w;
+                        break;
+                    case SIGMA:
+                        for (int c = 0; c < 3; c++) {
+                            float m = mu->d[3 * i + c], sd = std::max(sg->d[3 * i + c], 1e-5f);
+                            if (std::fabs(v[c] - m) <= kappa * sd) {
+                                out.a.d[3 * i + c] += w * v[c];
+                                if (needB) out.b.d[3 * i + c] += w * v[c] * v[c];
+                            }
+                        }
+                        out.wt[i] += w;
+                        break;
+                }
             }
         }
         int d = ++done;
         Prog::set(pBase + pSpan * d / (double)idx.size());
     });
-    out.init(sw, sh, needB);
-    for (auto& ac : accs) {
-        if (!ac.ready()) continue;
-        size_t n = out.a.d.size();
-        if (kind == MAXP) { for (size_t i = 0; i < n; i++) out.a.d[i] = std::max(out.a.d[i], ac.a.d[i]); }
-        else for (size_t i = 0; i < n; i++) out.a.d[i] += ac.a.d[i];
-        if (needB) for (size_t i = 0; i < n; i++) out.b.d[i] += ac.b.d[i];
-        for (size_t i = 0; i < out.wt.size(); i++) out.wt[i] += ac.wt[i];
-    }
 }
 
 void medianStack(const std::vector<int>& idx, std::vector<FrameRec>& fr, const Calib& cal, const Geom& fb, int threads,
                  int sw, int sh, Image3& out, double pBase, double pSpan) {
     const size_t N = idx.size();
-    size_t budget = 160u * 1024 * 1024;
-    int rows = (int)std::min<size_t>((size_t)sh, std::max<size_t>(4, budget / (N * sw * 3 * 4)));
+    const uint64_t budget = 96ull * 1024ull * 1024ull;
+    const uint64_t bytesPerRow = std::max<uint64_t>(1ull, (uint64_t)N * (uint64_t)sw * 3ull * 4ull);
+    const int rows = (int)std::min<uint64_t>((uint64_t)sh, std::max<uint64_t>(4ull, budget / bytesPerRow));
     out = Image3(sw, sh);
     int strips = (sh + rows - 1) / rows;
     for (int s = 0; s < strips; s++) {
@@ -384,30 +420,43 @@ std::string runStack(const StackPaths& P, const Geom& fb, const StackParams& sp)
             medianStack(idx, fr, cal, fb, T, sw, sh, result, 0.2, 0.7);
         } else if (sp.method == 4) {
             Acc a; runPass(MAXP, idx, fr, cal, fb, T, nullptr, nullptr, 0, false, sw, sh, a, 0.2, 0.7);
-            result = a.a;
+            result = std::move(a.a);
         } else if (sp.method == 2) {
-            Acc a; runPass(SUMSQ, idx, fr, cal, fb, T, nullptr, nullptr, 0, false, sw, sh, a, 0.2, span);
+            const int iters = std::max(1, sp.iterations);
             Image3 mu(sw, sh), sg(sw, sh);
-            auto finish = [&](const Acc& ac) {
+            auto finish = [&](Acc& ac, bool needSg) {
                 for (size_t i = 0; i < ac.wt.size(); i++) for (int c = 0; c < 3; c++) {
                     float wt = ac.wt[i];
                     if (wt <= 0) continue;
                     float m = ac.a.d[3 * i + c] / wt;
-                    float var = ac.b.d[3 * i + c] / wt - m * m;
-                    mu.d[3 * i + c] = m; sg.d[3 * i + c] = std::sqrt(std::max(var, 1e-10f));
+                    mu.d[3 * i + c] = m;
+                    if (needSg) {
+                        float var = ac.b.d[3 * i + c] / wt - m * m;
+                        sg.d[3 * i + c] = std::sqrt(std::max(var, 1e-10f));
+                    }
                 }
+                ac.release();
             };
-            finish(a);
-            for (int it = 0; it < std::max(1, sp.iterations); it++) {
-                Acc b; runPass(SIGMA, idx, fr, cal, fb, T, &mu, &sg, sp.kappa, false, sw, sh, b, 0.2 + span * (it + 1), span);
+            {
+                Acc a;
+                runPass(SUMSQ, idx, fr, cal, fb, T, nullptr, nullptr, 0, false, sw, sh, a, 0.2, span);
                 if (!Prog::ok()) return "ERROR: canceled";
-                finish(b);
+                finish(a, true);
             }
-            result = mu;
+            for (int it = 0; it < iters; it++) {
+                const bool needSg = (it + 1) < iters;
+                Acc b;
+                runPass(SIGMA, idx, fr, cal, fb, T, &mu, &sg, sp.kappa, false, sw, sh, b, 0.2 + span * (it + 1), span, needSg);
+                if (!Prog::ok()) return "ERROR: canceled";
+                finish(b, needSg);
+            }
+            sg = Image3();
+            result = std::move(mu);
         } else {  // 0 average, 3 weighted average
             Acc a; runPass(SUM, idx, fr, cal, fb, T, nullptr, nullptr, 0, sp.method == 3, sw, sh, a, 0.2, 0.7);
-            result = Image3(sw, sh);
-            for (size_t i = 0; i < a.wt.size(); i++) if (a.wt[i] > 0) for (int c = 0; c < 3; c++) result.d[3 * i + c] = a.a.d[3 * i + c] / a.wt[i];
+            for (size_t i = 0; i < a.wt.size(); i++) if (a.wt[i] > 0) for (int c = 0; c < 3; c++) a.a.d[3 * i + c] /= a.wt[i];
+            a.wt.clear(); a.wt.shrink_to_fit();
+            result = std::move(a.a);
         }
         if (!Prog::ok()) return "ERROR: canceled";
 
@@ -463,18 +512,22 @@ int buildMaster(const std::vector<std::string>& frames, int kind, const std::str
         }
         std::vector<float> mu(n), sg(n);
         for (size_t k = 0; k < n; k++) { mu[k] = sum[k] / F; sg[k] = std::sqrt(std::max(sq[k] / F - mu[k] * mu[k], 1.f)); }
-        std::vector<float> out = mu;
+        sq.clear(); sq.shrink_to_fit();
+        std::vector<float> out = std::move(mu);
         if (F >= 5) {  // kappa-sigma clipped mean rejects cosmic-ray hits and transient hot pixels
             std::fill(sum.begin(), sum.end(), 0.f);
             std::vector<int> cnt(n, 0);
             for (int i = 0; i < F; i++) {
                 DngReader rd;
                 if (!rd.open(frames[i], fb) || !rd.readRows(0, g.H, raw.data())) return 3;
-                for (size_t k = 0; k < n; k++) { float v = raw[k]; if (std::fabs(v - mu[k]) <= 3.f * sg[k]) { sum[k] += v; cnt[k]++; } }
+                for (size_t k = 0; k < n; k++) { float v = raw[k]; if (std::fabs(v - out[k]) <= 3.f * sg[k]) { sum[k] += v; cnt[k]++; } }
                 Prog::set(0.5 + 0.4 * (i + 1) / F);
             }
             for (size_t k = 0; k < n; k++) if (cnt[k] > 0) out[k] = sum[k] / cnt[k];
         }
+        sum.clear(); sum.shrink_to_fit();
+        sg.clear(); sg.shrink_to_fit();
+        raw.clear(); raw.shrink_to_fit();
         if (kind == 2) {  // flat: remove bias, then normalise each CFA colour to a mean gain of 1
             std::vector<float> bias;
             if (!biasMaster.empty() && loadMaster(biasMaster, g.W, g.H, bias)) for (size_t k = 0; k < n; k++) out[k] -= bias[k];

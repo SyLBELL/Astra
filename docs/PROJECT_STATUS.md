@@ -37,5 +37,8 @@ Update this file with reproducible evidence and distinguish build success from f
 
 The Android debug build succeeded locally after the documentation and host-test updates. The modified host Java test compiled and the C++ trail test passed a syntax check. The [Linux host workflow](https://github.com/SyLBELL/Astra/actions/runs/51119714836) succeeded on commit 4d52ff4.
 
-On branch `antigravity/session-recovery`, session recovery after process death was hardened (`SessionService`, `SessionRunner`, `SessionRecovery`, `AstraPrefs`, `FrameDao`, `MainActivity`), and verified with `gradle :app:assembleDebug :app:testDebugUnitTest --no-daemon` (Gradle 8.9) and `bash tools/host_tests/run_all.sh`. Device interruption recovery and full-resolution stacking memory profiling remain pending hardware verification.
+On branch `antigravity/session-recovery` (merged in PR #1, `e12e1b9`), session recovery after process death was hardened (`SessionService`, `SessionRunner`, `SessionRecovery`, `AstraPrefs`, `FrameDao`, `MainActivity`), and verified with `gradle :app:assembleDebug :app:testDebugUnitTest --no-daemon` (Gradle 8.9) and `bash tools/host_tests/run_all.sh`.
+
+On branch `antigravity/stacking-ram`, native full-resolution stacking peak RAM in `app/src/main/cpp/stack.cpp` was reduced by replacing per-thread full-res `Acc` and `warped` buffers with 64-row strip accumulation into a single shared `Acc`, skipping `wt` for `MAXP` and `b` on the final `SIGMA` iteration, releasing `Acc`/`sq`/`sum`/`sg` promptly, using `std::move` instead of copying, and using `uint64_t` strip-budget math (96 MiB budget) in `medianStack`. Host peak RSS benchmark on 4x `4000×3000` raw frames (`T=4`): `average` 529.5 → 214.7 MiB (−59.5%), `sigma` 849.8 → 317.7 MiB (−62.6%), `max` 529.4 → 203.3 MiB (−61.6%). Device interruption recovery and on-device memory/thermal profiling remain pending hardware verification.
+
 
