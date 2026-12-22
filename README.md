@@ -14,4 +14,4 @@ The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. GitHub 
 
 ## Contribute
 
-Read [AGENTS.md](AGENTS.md) and [CONTRIBUTING.md](CONTRIBUTING.md). See [project status](docs/PROJECT_STATUS.md), [architecture](docs/ARCHITECTURE.md), [hardware profile](docs/HARDWARE_PROFILE.md) and [testing](docs/TESTING.md). The [original brief](docs/REQUIREMENTS.md) records the initial requirements.
+Read [AGENTS.md](AGENTS.md), [CONTRIBUTING.md](CONTRIBUTING.md) and [agent handoffs](docs/handoffs/README.md). See [project status](docs/PROJECT_STATUS.md), [architecture](docs/ARCHITECTURE.md), [hardware profile](docs/HARDWARE_PROFILE.md) and [testing](docs/TESTING.md). The [original brief](docs/REQUIREMENTS.md) records the initial requirements.

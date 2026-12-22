@@ -81,6 +81,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         val lim = engine.limits
         _settings = MutableStateFlow(
             ManualSettings(
+                autoExposure = !lim.manualSensor && lim.autoExposure,
                 exposureNs = 8_000_000_000L.coerceIn(lim.exposureMinNs, lim.exposureMaxNs),
                 iso = 800.coerceIn(lim.isoMin, lim.isoMax),
                 awbMode = if (CameraMetadata.CONTROL_AWB_MODE_AUTO in lim.awbModes)
@@ -95,7 +96,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     /** Changes are ignored while controls are locked, unless an automatic routine forces them. */
     fun update(force: Boolean = false, change: (ManualSettings) -> ManualSettings) {
         if (_locked.value && !force) return
-        val next = change(_settings.value)
+        val current = _settings.value
+        val requested = change(current)
+        val next = if (current.focusLocked) requested.copy(focusDiopters = current.focusDiopters) else requested
         _settings.value = next
         engine.update(next)
     }
@@ -206,6 +209,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Coarse sweep over the usable focus range, then a fine sweep around the best position. */
     fun autoFocusSweep() {
+        if (_settings.value.focusLocked || !engine.limits.manualFocus) return
         if (sweepJob?.isActive == true || _mode.value != Mode.FOCUS) return
         sweepJob = viewModelScope.launch {
             val app = getApplication<Application>()
@@ -285,11 +289,15 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun runExposureCheck() {
+        if (!engine.limits.manualSensor) {
+            _check.value = CheckUi(lines = listOf("Exposure validation requires manual sensor control."))
+            return
+        }
         if (checkJob?.isActive == true) return
         checkJob = viewModelScope.launch {
             val app = getApplication<Application>()
             val log = ExperimentLog.begin(app, "check_frame")
-            val st = _settings.value
+            val st = _settings.value.copy(autoExposure = false, exposureLocked = false)
             log.log("Settings: shutter %.3f s, ISO %d, focus %.3f D".format(st.exposureNs / 1e9, st.iso, st.focusDiopters))
             log.log("Device before: ${readDeviceInfo(app)}")
             _check.value = CheckUi(running = true, progress = "Capturing test frame (about ${st.exposureNs / 1_000_000_000L + 2} s)")
@@ -315,12 +323,16 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Captures 1..30 s frames of the same scene and tests that signal grows linearly with exposure. */
     fun runLinearityTest() {
+        if (!engine.limits.manualSensor) {
+            _check.value = CheckUi(lines = listOf("Linearity testing requires manual sensor control."))
+            return
+        }
         if (checkJob?.isActive == true) return
         checkJob = viewModelScope.launch {
             val app = getApplication<Application>()
             val log = ExperimentLog.begin(app, "linearity")
             val lim = engine.limits
-            val base = _settings.value
+            val base = _settings.value.copy(autoExposure = false, exposureLocked = false)
             log.log("Base settings: ISO ${base.iso}, focus %.3f D, raw range %.0f DN".format(base.focusDiopters, engine.rawRange))
             log.log("Device before: ${readDeviceInfo(app)}")
             var outcome = "UNKNOWN"
@@ -363,7 +375,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
 
     fun applyRecommendation() {
         val c = _check.value
-        update(force = true) { it.copy(exposureNs = c.recExposureNs ?: it.exposureNs, iso = c.recIso ?: it.iso) }
+        if (!engine.limits.manualSensor) return
+        update(force = true) { it.copy(autoExposure = false, exposureLocked = false, exposureNs = c.recExposureNs ?: it.exposureNs, iso = c.recIso ?: it.iso) }
     }
 
     override fun onCleared() {

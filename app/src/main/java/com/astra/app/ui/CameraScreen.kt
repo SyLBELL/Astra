@@ -135,6 +135,7 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
     var showLevel by remember { mutableStateOf(true) }
     var showStars by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
+    var showControls by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(Param.SHUTTER) }
     val roll = rememberRoll()
     val textPaint = remember {
@@ -178,7 +179,7 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
         buildList {
             add(Param.SHUTTER)
             add(Param.ISO)
-            if (lim.minFocusDiopters > 0f) add(Param.FOCUS)
+            if (lim.manualFocus) add(Param.FOCUS)
             if (lim.zoomMax > 1.01f) add(Param.ZOOM)
             if (es.jpegSupported) add(Param.FORMAT)
         }
@@ -186,6 +187,7 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
     LaunchedEffect(mode) {
         if (mode == Mode.FOCUS && lim.minFocusDiopters > 0f) selected = Param.FOCUS
     }
+    if (showControls) CameraControlsDialog(vm, s) { showControls = false }
     val (pvExp, pvIso) = engine.previewParams(s)
     val sIdx = Stops.nearestIdx(shutterStops, s.exposureNs)
     val iIdx = Stops.nearestIdxI(isoStops, s.iso)
@@ -288,6 +290,7 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
                             fontSize = 22.sp, color = AstraColors.Ink,
                         )
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            DropdownMenuItem(text = { Text("Camera controls") }, onClick = { menuOpen = false; showControls = true })
                             DropdownMenuItem(text = { Text("Astro capture") }, onClick = { menuOpen = false; onNavigate(Screen.ASTRO) })
                             DropdownMenuItem(text = { Text("Observatory") }, onClick = { menuOpen = false; onNavigate(Screen.OBSERVATORY) })
                             DropdownMenuItem(text = { Text("Sessions") }, onClick = { menuOpen = false; onNavigate(Screen.SESSIONS) })
@@ -300,10 +303,10 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
                     }
                     Column {
                         Text(
-                            "${fmtShutter(s.exposureNs)}  ISO ${s.iso}  f/${lim.aperture ?: "?"}",
+                            (if (s.autoExposure) "Auto exposure" else "${fmtShutter(s.exposureNs)}  ISO ${s.iso}") + "  f/${lim.aperture ?: "?"}",
                             fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall,
                         )
-                        if (pvExp < s.exposureNs) {
+                        if (!s.autoExposure && pvExp < s.exposureNs) {
                             Text(
                                 "night preview ${fmtShutter(pvExp)} ISO $pvIso",
                                 color = AstraColors.Amber, style = MaterialTheme.typography.labelSmall,
@@ -414,18 +417,21 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
                 { v -> vm.update { c -> c.copy(zoom = v) } },
                 { d -> vm.update { c -> c.copy(zoom = (c.zoom + d * 0.5f).coerceIn(1f, lim.zoomMax)) } })
         }
+        val adjustmentEnabled = !locked &&
+            (!(selected == Param.SHUTTER || selected == Param.ISO || selected == Param.FORMAT) || (lim.manualSensor && !s.autoExposure)) &&
+            (selected != Param.FOCUS || !s.focusLocked)
         Box(Modifier.fillMaxWidth().height(44.dp), contentAlignment = Alignment.Center) {
             Row(
                 Modifier.fillMaxWidth(0.82f),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                StepButton("\u2212", !locked) { spec.onStep(-1) }
+                StepButton("\u2212", adjustmentEnabled) { spec.onStep(-1) }
                 Slider(
                     value = spec.pos, onValueChange = spec.onChange, valueRange = spec.range,
-                    steps = spec.steps.coerceAtLeast(0), enabled = !locked, modifier = Modifier.weight(1f),
+                    steps = spec.steps.coerceAtLeast(0), enabled = adjustmentEnabled, modifier = Modifier.weight(1f),
                 )
-                StepButton("+", !locked) { spec.onStep(1) }
+                StepButton("+", adjustmentEnabled) { spec.onStep(1) }
             }
         }
 

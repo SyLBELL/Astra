@@ -26,4 +26,6 @@ Report commands actually run, results and limitations. A successful build does n
 
 ## Handoff
 
-Summarize changed files, verification results, remaining issues and follow-up work. Update project status when evidence changes. Avoid claiming untested features are hardware verified.
+For each completed task that changes the repository, add a separate entry under `docs/handoffs/` using `docs/handoffs/TEMPLATE.md`. Include the agent, task, branch, changed files, achievements, verification, unresolved issues and next steps. Link the commit or pull request when available.
+
+Update `docs/PROJECT_STATUS.md` when project status or verification evidence changes. Avoid claiming untested features are hardware verified.

@@ -5,7 +5,7 @@ Human contributors and AI agents can use the same workflow.
 1. Read AGENTS.md and docs/PROJECT_STATUS.md.
 2. Choose one issue or clearly scoped task. Create a branch such as `codex/camera-controls` or `feature/session-recovery`.
 3. Coordinate changes to JNI, Room schemas and session formats with other contributors.
-4. Run relevant checks from docs/TESTING.md.
+4. Run relevant checks from docs/TESTING.md and add a handoff using docs/handoffs/TEMPLATE.md.
 5. Open a pull request describing the change, tests, hardware evidence and remaining limitations.
 
 ## Suggested areas

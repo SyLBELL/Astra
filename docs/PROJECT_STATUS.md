@@ -26,7 +26,7 @@ The previously tested Infinix X6873 exposed cameras 0 and 1, with 4000 × 3000 R
 ## Open work
 
 - Validate integrated capture, processing and recovery on the reference device.
-- Complete independent camera white balance, exposure compensation and lock controls where supported.
+- Validate the new camera white balance, automatic exposure compensation and independent lock controls on the reference device. Manual focus lock is enforced in the app.
 - Measure full-resolution stacking memory and tune thread limits on the device.
 - Validate presets using real RAW frames and compare output quality.
 - Assess the need for OpenCV, LibRaw and GPU acceleration. Current processing uses custom C++ routines and does not include those libraries.
@@ -35,4 +35,4 @@ Update this file with reproducible evidence and distinguish build success from f
 
 ## Contributor tooling verification
 
-The Android debug build succeeded locally after the documentation and host-test updates. The modified host Java test compiled and the C++ trail test passed a syntax check. The full Linux host suite and its new GitHub Actions workflow remain to be run.
+The Android debug build succeeded locally after the documentation and host-test updates. The modified host Java test compiled and the C++ trail test passed a syntax check. The [Linux host workflow](https://github.com/SyLBELL/Astra/actions/runs/51119714836) succeeded on commit 4d52ff4.

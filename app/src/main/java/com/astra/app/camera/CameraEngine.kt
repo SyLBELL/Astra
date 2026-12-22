@@ -44,6 +44,11 @@ data class ManualSettings(
     val focusDiopters: Float = 0f,
     val awbMode: Int = CameraMetadata.CONTROL_AWB_MODE_AUTO,
     val zoom: Float = 1f,
+    val autoExposure: Boolean = false,
+    val exposureCompensation: Int = 0,
+    val exposureLocked: Boolean = false,
+    val whiteBalanceLocked: Boolean = false,
+    val focusLocked: Boolean = false,
 )
 
 /** Everything the UI may offer comes from these hardware limits, never from constants. */
@@ -58,6 +63,14 @@ data class Limits(
     val zoomMax: Float,
     val aperture: Float?,
     val focalLengthMm: Float?,
+    val manualSensor: Boolean = true,
+    val autoExposure: Boolean = true,
+    val compensationMin: Int = 0,
+    val compensationMax: Int = 0,
+    val compensationStep: Float = 0f,
+    val aeLockAvailable: Boolean = false,
+    val awbLockAvailable: Boolean = false,
+    val manualFocus: Boolean = true,
 )
 
 class Optics(val pitchUm: Float?, val focalMm: Float?, val aperture: Float?, val activeWidth: Int)
@@ -177,6 +190,17 @@ class CameraEngine(private val context: Context, val cameraId: String) {
             zoomMax = zoomMax,
             aperture = ch.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES)?.firstOrNull(),
             focalLengthMm = ch.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull(),
+            manualSensor = CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR in
+                (ch.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES) ?: intArrayOf()),
+            autoExposure = CameraMetadata.CONTROL_AE_MODE_ON in
+                (ch.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_MODES) ?: intArrayOf()),
+            compensationMin = ch.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)?.lower ?: 0,
+            compensationMax = ch.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)?.upper ?: 0,
+            compensationStep = ch.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)?.toFloat() ?: 0f,
+            aeLockAvailable = ch.get(CameraCharacteristics.CONTROL_AE_LOCK_AVAILABLE) == true,
+            awbLockAvailable = ch.get(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE) == true,
+            manualFocus = CameraMetadata.CONTROL_AF_MODE_OFF in afModes &&
+                (ch.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f) > 0f,
         )
     }
 
@@ -494,32 +518,43 @@ class CameraEngine(private val context: Context, val cameraId: String) {
     }
 
     private fun applyManual(b: CaptureRequest.Builder, st: ManualSettings, preview: Boolean, rawQuality: Boolean = false) {
-        b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF)
+        val auto = (st.autoExposure || !limits.manualSensor) && limits.autoExposure
+        b.set(CaptureRequest.CONTROL_AE_MODE, if (auto) CameraMetadata.CONTROL_AE_MODE_ON else CameraMetadata.CONTROL_AE_MODE_OFF)
+        if (auto) {
+            b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION,
+                st.exposureCompensation.coerceIn(limits.compensationMin, limits.compensationMax))
+            if (limits.aeLockAvailable) b.set(CaptureRequest.CONTROL_AE_LOCK, st.exposureLocked)
+        }
         if (CameraMetadata.CONTROL_AF_MODE_OFF in afModes) {
             b.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF)
+            if (limits.manualFocus) b.set(CaptureRequest.LENS_FOCUS_DISTANCE, st.focusDiopters.coerceIn(0f, limits.minFocusDiopters))
         }
-        b.set(CaptureRequest.LENS_FOCUS_DISTANCE, st.focusDiopters.coerceIn(0f, limits.minFocusDiopters))
-        b.set(CaptureRequest.CONTROL_AWB_MODE, st.awbMode)
-        if (preview) {
-            val (exp, iso) = previewParams(st)
-            b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, exp)
-            b.set(CaptureRequest.SENSOR_SENSITIVITY, iso)
-            b.set(CaptureRequest.SENSOR_FRAME_DURATION, max(exp, 33_333_333L))
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && limits.zoomMax > 1f) {
-                b.set(CaptureRequest.CONTROL_ZOOM_RATIO, st.zoom.coerceIn(1f, limits.zoomMax))
+        if (st.awbMode in limits.awbModes) b.set(CaptureRequest.CONTROL_AWB_MODE, st.awbMode)
+        if (limits.awbLockAvailable && st.awbMode == CameraMetadata.CONTROL_AWB_MODE_AUTO) {
+            b.set(CaptureRequest.CONTROL_AWB_LOCK, st.whiteBalanceLocked)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && limits.zoomMax > 1f) {
+            b.set(CaptureRequest.CONTROL_ZOOM_RATIO, st.zoom.coerceIn(1f, limits.zoomMax))
+        }
+        if (!auto && limits.manualSensor) {
+            if (preview) {
+                val (exp, iso) = previewParams(st)
+                b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, exp)
+                b.set(CaptureRequest.SENSOR_SENSITIVITY, iso)
+                b.set(CaptureRequest.SENSOR_FRAME_DURATION, max(exp, 33_333_333L))
+            } else {
+                val exp = st.exposureNs.coerceIn(limits.exposureMinNs, limits.exposureMaxNs)
+                b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, exp)
+                b.set(CaptureRequest.SENSOR_SENSITIVITY, st.iso.coerceIn(limits.isoMin, limits.isoMax))
+                b.set(CaptureRequest.SENSOR_FRAME_DURATION, max(exp, rawMinFrameNs))
             }
-        } else {
-            val exp = st.exposureNs.coerceIn(limits.exposureMinNs, limits.exposureMaxNs)
-            b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, exp)
-            b.set(CaptureRequest.SENSOR_SENSITIVITY, st.iso.coerceIn(limits.isoMin, limits.isoMax))
-            b.set(CaptureRequest.SENSOR_FRAME_DURATION, max(exp, rawMinFrameNs))
-            if (rawQuality) {
-                if (CameraMetadata.NOISE_REDUCTION_MODE_OFF in nrModes) {
-                    b.set(CaptureRequest.NOISE_REDUCTION_MODE, CameraMetadata.NOISE_REDUCTION_MODE_OFF)
-                }
-                if (CameraMetadata.HOT_PIXEL_MODE_OFF in hpModes) {
-                    b.set(CaptureRequest.HOT_PIXEL_MODE, CameraMetadata.HOT_PIXEL_MODE_OFF)
-                }
+        }
+        if (!preview && rawQuality) {
+            if (CameraMetadata.NOISE_REDUCTION_MODE_OFF in nrModes) {
+                b.set(CaptureRequest.NOISE_REDUCTION_MODE, CameraMetadata.NOISE_REDUCTION_MODE_OFF)
+            }
+            if (CameraMetadata.HOT_PIXEL_MODE_OFF in hpModes) {
+                b.set(CaptureRequest.HOT_PIXEL_MODE, CameraMetadata.HOT_PIXEL_MODE_OFF)
             }
         }
     }
@@ -572,7 +607,7 @@ class CameraEngine(private val context: Context, val cameraId: String) {
             captureT0 = SystemClock.elapsedRealtime()
             state.update {
                 it.copy(capturing = true, error = null, message = label,
-                    captureStartMs = captureT0, captureDurationMs = st.exposureNs / 1_000_000L)
+                    captureStartMs = captureT0, captureDurationMs = if (st.autoExposure || !limits.manualSensor) 0L else st.exposureNs / 1_000_000L)
             }
             try {
                 // The preview keeps running: the still request is queued ahead of it and the preview
@@ -586,7 +621,7 @@ class CameraEngine(private val context: Context, val cameraId: String) {
                     }
                     applyManual(this, st, preview = false, rawQuality = wantRaw)
                 }.build()
-                h.postDelayed(timeoutRunnable, st.exposureNs / 1_000_000L + 20_000L)
+                h.postDelayed(timeoutRunnable, (if (st.autoExposure || !limits.manualSensor) limits.exposureMaxNs else st.exposureNs) / 1_000_000L + 20_000L)
                 s!!.capture(req, object : CameraCaptureSession.CaptureCallback() {
                     override fun onCaptureCompleted(sess: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
                         pendingResult = result
@@ -669,8 +704,8 @@ class CameraEngine(private val context: Context, val cameraId: String) {
         val st = settings
         val wantRaw = format != CaptureFormat.JPEG
         val wantJpeg = format != CaptureFormat.RAW
-        val label = "Exposing %.1f s (%s). Keep the phone still.".format(
-            st.exposureNs / 1e9, format.name.replace('_', '+'))
+        val label = if (st.autoExposure || !limits.manualSensor) "Auto exposure. Keep the phone still."
+            else "Exposing %.1f s (%s). Keep the phone still.".format(st.exposureNs / 1e9, format.name.replace('_', '+'))
         val log = ExperimentLog.begin(context, "capture")
         log.log("Request: ${format.name}, shutter %.3f s, ISO %d, focus %.3f D, preview zoom %.1fx".format(
             st.exposureNs / 1e9, st.iso, st.focusDiopters, st.zoom))
@@ -686,7 +721,9 @@ class CameraEngine(private val context: Context, val cameraId: String) {
                 val r = out.result
                 log.log("HAL result: exposure ${r.get(CaptureResult.SENSOR_EXPOSURE_TIME)} ns, ISO ${r.get(CaptureResult.SENSOR_SENSITIVITY)}, " +
                     "frame duration ${r.get(CaptureResult.SENSOR_FRAME_DURATION)} ns, focus ${r.get(CaptureResult.LENS_FOCUS_DISTANCE)} D, wall ${out.wallMs} ms")
-                val base = "ASTRA_${stamp()}_${st.exposureNs / 1_000_000}ms_ISO${st.iso}"
+                val actualExp = r.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: st.exposureNs
+                val actualIso = r.get(CaptureResult.SENSOR_SENSITIVITY) ?: st.iso
+                val base = "ASTRA_${stamp()}_${actualExp / 1_000_000}ms_ISO$actualIso"
                 val saved = ArrayList<String>()
                 out.raw?.let { saved += saveDng(it, r, "$base.dng") }
                 out.jpeg?.let { saved += saveJpeg(it, "$base.jpg") }
