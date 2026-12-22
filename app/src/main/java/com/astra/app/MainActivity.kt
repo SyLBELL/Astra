@@ -12,10 +12,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,6 +29,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.astra.app.device.ExperimentLog
+import com.astra.app.session.SessionHub
+import com.astra.app.session.SessionRecovery
 import com.astra.app.ui.AstraTheme
 import com.astra.app.ui.CameraScreen
 import com.astra.app.ui.GalleryScreen
@@ -56,9 +61,12 @@ class MainActivity : ComponentActivity() {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     if (granted) {
                         var screen by remember { mutableStateOf(Screen.CAMERA) }
+                        var recoveryDismissed by remember { mutableStateOf(false) }
                         val plan = viewModel<PlanViewModel>()
                         val proc = viewModel<ProcViewModel>()
                         val obs = viewModel<ObsViewModel>()
+                        val sessions by plan.sessions.collectAsState()
+                        val interrupted = if (recoveryDismissed) null else SessionRecovery.selectInterruptedSession(sessions, SessionHub.running)
                         BackHandler(enabled = screen != Screen.CAMERA) { screen = Screen.CAMERA }
                         when (screen) {
                             Screen.CAMERA -> CameraScreen(viewModel<CameraViewModel>()) { screen = it }
@@ -73,6 +81,24 @@ class MainActivity : ComponentActivity() {
                             Screen.STACKING -> StackingScreen(plan, proc, { screen = Screen.CAMERA }, { screen = Screen.GALLERY })
                             Screen.STARTRAIL -> StartrailScreen(plan, proc, { screen = Screen.CAMERA }, { screen = Screen.SESSIONS })
                             Screen.TIMELAPSE -> TimelapseScreen(plan, proc, { screen = Screen.CAMERA }, { screen = Screen.SESSIONS })
+                        }
+                        interrupted?.let { s ->
+                            AlertDialog(
+                                onDismissRequest = { recoveryDismissed = true },
+                                title = { Text("Interrupted session") },
+                                text = { Text("Session '${s.name}' stopped unexpectedly while running. Resume from the last saved frame?") },
+                                confirmButton = {
+                                    TextButton(onClick = {
+                                        recoveryDismissed = true
+                                        SessionSelection.id = s.id
+                                        plan.startSession(s.id)
+                                        screen = Screen.SESSIONS
+                                    }) { Text("Resume") }
+                                },
+                                dismissButton = {
+                                    TextButton(onClick = { recoveryDismissed = true }) { Text("Later") }
+                                },
+                            )
                         }
                     } else {
                         Column(

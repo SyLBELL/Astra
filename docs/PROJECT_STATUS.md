@@ -36,3 +36,6 @@ Update this file with reproducible evidence and distinguish build success from f
 ## Contributor tooling verification
 
 The Android debug build succeeded locally after the documentation and host-test updates. The modified host Java test compiled and the C++ trail test passed a syntax check. The [Linux host workflow](https://github.com/SyLBELL/Astra/actions/runs/51119714836) succeeded on commit 4d52ff4.
+
+On branch `antigravity/session-recovery`, session recovery after process death was hardened (`SessionService`, `SessionRunner`, `SessionRecovery`, `AstraPrefs`, `FrameDao`, `MainActivity`), and verified with `gradle :app:assembleDebug :app:testDebugUnitTest --no-daemon` (Gradle 8.9) and `bash tools/host_tests/run_all.sh`. Device interruption recovery and full-resolution stacking memory profiling remain pending hardware verification.
+

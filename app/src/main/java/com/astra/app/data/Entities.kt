@@ -105,6 +105,8 @@ interface FrameDao {
     @Query("SELECT COUNT(*) FROM frames WHERE sessionId = :sid AND kind = :kind") fun watchCount(sid: Long, kind: String): Flow<Int>
     @Query("SELECT DISTINCT kind FROM frames WHERE sessionId = :sid") suspend fun kinds(sid: Long): List<String>
     @Query("SELECT COUNT(*) FROM frames WHERE taskId = :tid") suspend fun countTask(tid: Long): Int
+    @Query("SELECT * FROM frames WHERE taskId = :tid ORDER BY idx DESC LIMIT 1") suspend fun lastForTask(tid: Long): FrameEntity?
+    @Query("SELECT * FROM frames WHERE taskId = :tid AND kind = :kind ORDER BY idx DESC LIMIT 1") suspend fun lastForTaskByKind(tid: Long, kind: String): FrameEntity?
     @Query("SELECT * FROM frames WHERE sessionId = :sid ORDER BY tsMs") suspend fun allFor(sid: Long): List<FrameEntity>
     @Query("DELETE FROM frames WHERE sessionId = :sid") suspend fun deleteFor(sid: Long)
     @Query("UPDATE frames SET rawPath = NULL WHERE sessionId = :sid") suspend fun forgetRaw(sid: Long)

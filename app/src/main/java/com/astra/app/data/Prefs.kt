@@ -59,4 +59,9 @@ object AstraPrefs {
     var autoProcess: Boolean
         get() = sp.getBoolean("autoProcess", false)
         set(v) { sp.edit().putBoolean("autoProcess", v).apply() }
+
+    /** Non-zero while a capture session is actively running; cleared on clean exit, pause, or stop. */
+    var activeSessionId: Long
+        get() = sp.getLong("activeSessionId", 0L)
+        set(v) { sp.edit().putLong("activeSessionId", v).apply() }
 }
