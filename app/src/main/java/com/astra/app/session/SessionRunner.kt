@@ -133,11 +133,21 @@ class SessionRunner(private val app: Context, private val sessionId: Long) {
     // ------------------------------------------------------------------------------------------ main
 
     suspend fun run(): String {
-        val s0 = db.sessions().get(sessionId) ?: return "FAILED"
+        val s0 = db.sessions().get(sessionId) ?: run {
+            AstraPrefs.activeSessionId = 0L
+            return "FAILED"
+        }
+        if (s0.state == "DONE" || s0.state == "CANCELED") {
+            AstraPrefs.activeSessionId = 0L
+            return s0.state
+        }
+        val wasRunning = s0.state == "RUNNING"
+        AstraPrefs.activeSessionId = sessionId
         session = s0
         meta = try { AstraJson.decodeFromString<SessionMeta>(s0.metaJson) } catch (e: Exception) { SessionMeta() }
         runLog = ExperimentLog.begin(app, "session")
         runLog?.log("Session ${s0.name} (${s0.kind}) id=$sessionId, folder ${s0.folder}")
+        if (wasRunning) runLog?.log("Resuming interrupted session '${s0.name}' after process stop")
         runLog?.log("Device: ${readDeviceInfo(app)}")
         wake = app.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ASTRA:session")
             .apply { setReferenceCounted(false); acquire(12 * 3600_000L) }
@@ -156,10 +166,12 @@ class SessionRunner(private val app: Context, private val sessionId: Long) {
             for ((i, t0) in tasks.withIndex()) {
                 var t = t0
                 ui { it.copy(taskIndex = i + 1, taskTitle = t.title, framesDone = t.framesDone, framesPlanned = t.framesPlanned) }
-                if (!t.enabled || t.state == "DONE" || t.state == "SKIPPED") continue
-                if (t.kind != "CALIB" && t.endMs > 0 && now() >= t.endMs) {
-                    t = t.copy(state = "SKIPPED", message = "its time window had already passed"); db.tasks().update(t)
-                    log("Skipped '${t.title}': window passed"); continue
+                if (SessionRecovery.shouldSkipTaskOnResume(t.enabled, t.state, t.kind, t.endMs, now())) {
+                    if (t.enabled && t.state != "DONE" && t.state != "SKIPPED") {
+                        t = t.copy(state = "SKIPPED", message = "its time window had already passed"); db.tasks().update(t)
+                        log("Skipped '${t.title}': window passed")
+                    }
+                    continue
                 }
                 if (t.startMs > now()) waitUntil(t.startMs, "Waiting for ${Astro.fmt(t.startMs)}: ${t.title}")
                 t = t.copy(state = "RUNNING"); db.tasks().update(t)
@@ -191,6 +203,7 @@ class SessionRunner(private val app: Context, private val sessionId: Long) {
             finalState = "FAILED"; finalMsg = ex.message ?: "error"
             runLog?.log(ex.stackTraceToString())
         } finally {
+            AstraPrefs.activeSessionId = 0L
             withContext(NonCancellable) {
                 runCatching { engine?.stop() }
                 engine = null
@@ -268,8 +281,19 @@ class SessionRunner(private val app: Context, private val sessionId: Long) {
         var iso = p.iso
         val sky = if (p.adaptive) SkyController(p.skyTarget.toDouble(), p.exposureNs, p.expMinNs, p.expMaxNs, p.isoMin, p.isoMax) else null
         val planned = framesPlanned(p.frames, t.startMs, t.endMs, p.intervalMs)
-        var i = t.framesDone
-        t = t.copy(framesPlanned = planned)
+        val recorded = db.frames().countTask(t.id)
+        val lastAny = db.frames().lastForTask(t.id)
+        var i = SessionRecovery.reconcileFramesDone(t.framesDone, recorded, lastAny?.idx)
+        if (i > 0) {
+            if (p.adaptive) {
+                val lastMain = db.frames().lastForTaskByKind(t.id, p.kindCode) ?: lastAny
+                val restored = SessionRecovery.restoreAdaptiveSettings(p.exposureNs, p.iso, p.expMinNs, p.expMaxNs, p.isoMin, p.isoMax, lastMain?.exposureNs, lastMain?.iso)
+                exp = restored.first; iso = restored.second
+            }
+            log("Resumed '${t.title}' at frame $i (%.1f s, ISO $iso)".format(exp / 1e9))
+        }
+        t = t.copy(framesDone = i, framesPlanned = planned)
+        db.tasks().update(t)
         val perFrame = (if (wantRaw) com.astra.app.session.StorageEstimate.rawBytes(meta.rawW, meta.rawH) else 0L) +
             (if (wantJpeg) com.astra.app.session.StorageEstimate.JPEG_BYTES else 0L)
         var nextAt = now()
@@ -291,7 +315,7 @@ class SessionRunner(private val app: Context, private val sessionId: Long) {
                 i++
                 t = t.copy(framesDone = i, framesPlanned = planned)
                 ui { it.copy(framesDone = i, framesPlanned = planned, status = "Capturing ${t.title}") }
-                if (i % 5 == 0 || i == 1) db.tasks().update(t)
+                db.tasks().update(t)
             }
             val rs = lastStats?.rawStats
             if (rs != null) {
@@ -318,22 +342,31 @@ class SessionRunner(private val app: Context, private val sessionId: Long) {
         val code = when (p.kind) { "DARKS" -> "D"; "BIAS" -> "B"; else -> "F" }
         var exp = p.exposureNs
         val range = eng().rawRange
-        t = t.copy(framesPlanned = p.count)
+        val recorded = db.frames().countTask(t.id)
+        val last = db.frames().lastForTask(t.id)
+        var i = SessionRecovery.reconcileFramesDone(t.framesDone, recorded, last?.idx)
+        t = t.copy(framesDone = i, framesPlanned = p.count)
+        db.tasks().update(t)
         val deadline = now() + p.waitMinutes * 60_000L
         if (p.kind == "FLATS") {
-            // find an exposure that puts an evenly lit surface at about 45% of the range
-            var ok = false
-            for (tryNo in 0 until 10) {
-                val f = shoot(ManualSettings(exp, p.iso, p.focusDiopters, 1, 1f), true, false, "probe", true, false, "Flat metering", save = false)
-                val lvl = (f.rawStats?.bgDn ?: 0f) / range
-                log("Flat metering: %.1f ms -> level %.2f".format(exp / 1e6, lvl))
-                if (lvl in 0.30f..0.62f) { ok = true; break }
-                exp = (exp * (0.45f / max(lvl, 0.01f)).coerceIn(0.1f, 8f)).toLong().coerceIn(eng().limits.exposureMinNs, eng().limits.exposureMaxNs)
-                if (now() > deadline) break
-            }
-            if (!ok) {
-                log("Flats skipped: no evenly lit surface found")
-                return t.copy(state = "SKIPPED", message = "no even light source found")
+            if (i > 0 && last != null && last.exposureNs > 0L) {
+                exp = last.exposureNs.coerceIn(eng().limits.exposureMinNs, eng().limits.exposureMaxNs)
+                log("Resumed '${t.title}' at frame $i (%.1f ms)".format(exp / 1e6))
+            } else {
+                // find an exposure that puts an evenly lit surface at about 45% of the range
+                var ok = false
+                for (tryNo in 0 until 10) {
+                    val f = shoot(ManualSettings(exp, p.iso, p.focusDiopters, 1, 1f), true, false, "probe", true, false, "Flat metering", save = false)
+                    val lvl = (f.rawStats?.bgDn ?: 0f) / range
+                    log("Flat metering: %.1f ms -> level %.2f".format(exp / 1e6, lvl))
+                    if (lvl in 0.30f..0.62f) { ok = true; break }
+                    exp = (exp * (0.45f / max(lvl, 0.01f)).coerceIn(0.1f, 8f)).toLong().coerceIn(eng().limits.exposureMinNs, eng().limits.exposureMaxNs)
+                    if (now() > deadline) break
+                }
+                if (!ok) {
+                    log("Flats skipped: no evenly lit surface found")
+                    return t.copy(state = "SKIPPED", message = "no even light source found")
+                }
             }
         } else {
             alertUser("Cover the lens", "${t.title}: cover the camera lens completely now.")
@@ -350,7 +383,6 @@ class SessionRunner(private val app: Context, private val sessionId: Long) {
             }
             log("Lens cover detected")
         }
-        var i = t.framesDone
         while (i < p.count) {
             checkpoint(StorageEstimate.rawBytes(meta.rawW, meta.rawH))
             val f = shoot(ManualSettings(exp, p.iso, p.focusDiopters, 1, 1f), true, false, "%s_%03d".format(code, i + 1), true, false, "${t.title} ${i + 1}/${p.count}")
@@ -358,6 +390,7 @@ class SessionRunner(private val app: Context, private val sessionId: Long) {
             i++
             t = t.copy(framesDone = i)
             ui { it.copy(framesDone = i, framesPlanned = p.count, status = t.title) }
+            db.tasks().update(t)
         }
         return t
     }
@@ -374,12 +407,21 @@ class SessionRunner(private val app: Context, private val sessionId: Long) {
         val wb = SceneModel.WbSelector()
         var exp = p.exposureNs
         var iso = p.iso
+        val recorded = db.frames().countTask(t.id)
+        val last = db.frames().lastForTask(t.id)
+        var i = SessionRecovery.reconcileFramesDone(t.framesDone, recorded, last?.idx)
+        if (i > 0) {
+            val restored = SessionRecovery.restoreAdaptiveSettings(p.exposureNs, p.iso, p.expMinNs, p.expMaxNs, p.isoMin, p.isoMax, last?.exposureNs, last?.iso)
+            exp = restored.first; iso = restored.second
+            log("Resumed '${t.title}' at frame $i (%.3f s, ISO $iso)".format(exp / 1e9))
+        }
         ctl?.start(exp, iso)
         fun luxAt(ms: Long): Double? = if (haveLoc) SceneModel.lux(Astro.sunAlt(ms, lat, lon)) else null
         val planned = framesPlanned(0, t.startMs, t.endMs, p.intervalMs)
-        t = t.copy(framesPlanned = planned)
-        // quick metering so the sequence starts at the right exposure
-        if (ctl != null) {
+        t = t.copy(framesDone = i, framesPlanned = planned)
+        db.tasks().update(t)
+        // quick metering so the sequence starts at the right exposure (skip if resuming)
+        if (ctl != null && i == 0) {
             for (k in 0 until 8) {
                 val f = shoot(ManualSettings(exp, iso, p.focusDiopters, p.awbMode, 1f), false, true, "meter", false, true, "Metering", save = false)
                 val l = f.luma ?: break
@@ -390,7 +432,6 @@ class SessionRunner(private val app: Context, private val sessionId: Long) {
                 exp = n.first; iso = n.second
             }
         }
-        var i = t.framesDone
         var nextAt = now()
         while (true) {
             if (t.endMs > 0 && now() >= t.endMs) break
@@ -402,7 +443,7 @@ class SessionRunner(private val app: Context, private val sessionId: Long) {
             i++
             t = t.copy(framesDone = i)
             ui { it.copy(framesDone = i, framesPlanned = planned, status = "Timelapse: %.3f s ISO %d".format(exp / 1e9, iso)) }
-            if (i % 5 == 0) db.tasks().update(t)
+            db.tasks().update(t)
             val l = f.luma
             if (ctl != null && l != null) {
                 val n0 = now()

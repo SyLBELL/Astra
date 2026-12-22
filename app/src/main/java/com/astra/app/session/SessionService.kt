@@ -14,6 +14,7 @@ import com.astra.app.AstraApp
 import com.astra.app.MainActivity
 import com.astra.app.astro.Astro
 import com.astra.app.data.AstraDb
+import com.astra.app.data.AstraPrefs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -31,14 +32,19 @@ class SessionService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            ACTION_START -> start(intent.getLongExtra(EXTRA_ID, 0L))
-            ACTION_PAUSE -> SessionHub.runner?.pauseReq = true
-            ACTION_RESUME -> SessionHub.runner?.pauseReq = false
-            ACTION_CANCEL -> SessionHub.runner?.cancelReq = true
-            else -> if (job == null) stopSelf()
+        when (val decision = SessionRecovery.resolveServiceStartAction(
+            action = intent?.action,
+            intentSessionId = intent?.getLongExtra(EXTRA_ID, 0L) ?: 0L,
+            persistedActiveSessionId = AstraPrefs.activeSessionId,
+            isRunnerActive = SessionHub.runner != null,
+        )) {
+            is ServiceRecoveryDecision.StartSession -> start(decision.sessionId)
+            ServiceRecoveryDecision.ForwardPause -> SessionHub.runner?.pauseReq = true
+            ServiceRecoveryDecision.ForwardResume -> SessionHub.runner?.pauseReq = false
+            ServiceRecoveryDecision.ForwardCancel -> SessionHub.runner?.cancelReq = true
+            ServiceRecoveryDecision.StopSelf -> if (job == null) stopSelf()
         }
-        return START_REDELIVER_INTENT
+        return START_STICKY
     }
 
     private fun start(id: Long) {
@@ -46,6 +52,7 @@ class SessionService : Service() {
         try {
             ServiceCompat.startForeground(this, NOTIF_ID, build("Starting session", "", 0), ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA)
         } catch (e: Exception) {
+            AstraPrefs.activeSessionId = 0L
             scope.launch {
                 val db = AstraDb.get(applicationContext)
                 db.sessions().get(id)?.let { db.sessions().update(it.copy(state = "PAUSED", message = "Could not start the camera service: ${e.message}. Open ASTRA and press Resume.")) }
