@@ -20,3 +20,7 @@ Human contributors and AI agents can use the same workflow.
 ## Reporting a device result
 
 Include the device model, Android version, camera ID, reported capabilities, capture settings, expected result and observed result. Share sample frames only with permission and avoid including location metadata unintentionally.
+
+## Attribution
+
+Record documented contributions in [CONTRIBUTORS.md](CONTRIBUTORS.md) and link the relevant handoff or pull request.
