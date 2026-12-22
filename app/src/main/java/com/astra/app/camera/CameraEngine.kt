@@ -23,6 +23,8 @@ import com.astra.app.device.readDeviceInfo
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -91,6 +93,11 @@ data class EngineState(
 )
 
 /** Images are valid only inside the callback; the engine closes them afterwards. */
+data class SessionFrame(
+    val rawPath: String?, val jpegPath: String?, val rawStats: RawStats?, val luma: LumaStats?,
+    val actualExposureNs: Long?, val actualIso: Int?, val rawBytes: Long,
+)
+
 class CaptureOutputs(val raw: Image?, val jpeg: Image?, val result: TotalCaptureResult, val wallMs: Long)
 
 private class CaptureJob(
@@ -139,6 +146,16 @@ class CameraEngine(private val context: Context, val cameraId: String) {
     } ?: 64f
     private val whiteLevel: Float = ch.get(CameraCharacteristics.SENSOR_INFO_WHITE_LEVEL)?.toFloat() ?: 1023f
     val rawRange: Float = whiteLevel - blackLevel
+    val geomInts: IntArray = run {
+        val cfa = when (ch.get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT)) {
+            CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_RGGB -> intArrayOf(0, 1, 1, 2)
+            CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_GRBG -> intArrayOf(1, 0, 2, 1)
+            CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_GBRG -> intArrayOf(1, 2, 0, 1)
+            CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_BGGR -> intArrayOf(2, 1, 1, 0)
+            else -> error("Unsupported RAW color filter arrangement")
+        }
+        intArrayOf(rawSize.width, rawSize.height, cfa[0], cfa[1], cfa[2], cfa[3], blackLevel.toInt(), whiteLevel.toInt())
+    }
     private val rawAnalyzer = RawAnalyzer(blackLevel, whiteLevel)
 
     val limits: Limits = run {
@@ -269,8 +286,21 @@ class CameraEngine(private val context: Context, val cameraId: String) {
         startWith(Surface(t))
     }
 
+    /** Capture-only session for foreground jobs. No preview surface is required. */
+    fun startHeadless() { startWith(null) }
+
+    fun restartHeadless() {
+        stop()
+        startHeadless()
+    }
+
+    suspend fun awaitReady(timeoutMs: Long): Boolean = withTimeoutOrNull(timeoutMs) {
+        while (!state.value.ready && state.value.error == null) delay(50)
+        state.value.ready
+    } ?: false
+
     @SuppressLint("MissingPermission")
-    private fun startWith(surface: Surface) {
+    private fun startWith(surface: Surface?) {
         val h: Handler
         synchronized(this) {
             if (thread != null) return
@@ -414,7 +444,7 @@ class CameraEngine(private val context: Context, val cameraId: String) {
     private fun createSession(d: CameraDevice, withJpeg: Boolean) {
         val h = handler ?: return
         val jr = if (withJpeg) jpegReader else null
-        val outputs = listOfNotNull(previewSurface, yuvReader?.surface, rawReader?.surface, jr?.surface)
+        val outputs = listOfNotNull(previewSurface, if (previewSurface != null) yuvReader?.surface else null, rawReader?.surface, jr?.surface)
             .map { OutputConfiguration(it) }
         val cfg = SessionConfiguration(
             SessionConfiguration.SESSION_REGULAR, outputs, Executor { r -> h.post(r) },
@@ -701,6 +731,46 @@ class CameraEngine(private val context: Context, val cameraId: String) {
                 }
             }
         }
+
+    /** Save and analyze while the camera owns the image buffers. */
+    suspend fun captureSession(
+        st: ManualSettings, raw: Boolean, jpeg: Boolean, folder: String?, base: String,
+        analyzeRaw: Boolean, luma: Boolean, label: String,
+    ): SessionFrame = suspendCancellableCoroutine { cont ->
+        startCapture(st, raw, jpeg, label) { out, err ->
+            if (out == null) {
+                if (cont.isActive) cont.resumeWithException(IllegalStateException(err ?: "Capture failed"))
+                return@startCapture
+            }
+            try {
+                val stats = if (analyzeRaw && out.raw != null) rawAnalyzer.analyze(out.raw) else null
+                var rawPath: String? = null
+                var jpegPath: String? = null
+                var rawBytes = 0L
+                if (folder != null && out.raw != null) {
+                    val exif = when (sensorOrientation) { 90 -> 6; 180 -> 3; 270 -> 8; else -> 1 }
+                    val saved = PublicStorage.saveToDownloads(context, "$base.dng", "image/x-adobe-dng", folder) { stream ->
+                        DngCreator(ch, out.result).setOrientation(exif).use { it.writeImage(stream, out.raw) }
+                    }
+                    rawPath = saved.path
+                    rawBytes = saved.bytes
+                }
+                var ls: LumaStats? = null
+                if (out.jpeg != null) {
+                    val buf = out.jpeg.planes[0].buffer
+                    val bytes = ByteArray(buf.remaining())
+                    buf.get(bytes)
+                    if (luma) ls = LumaStats.fromJpeg(bytes)
+                    if (folder != null) jpegPath = PublicStorage.saveToDownloads(context, "$base.jpg", "image/jpeg", folder) { it.write(bytes) }.path
+                }
+                val frame = SessionFrame(rawPath, jpegPath, stats, ls,
+                    out.result.get(CaptureResult.SENSOR_EXPOSURE_TIME), out.result.get(CaptureResult.SENSOR_SENSITIVITY), rawBytes)
+                if (cont.isActive) cont.resume(frame)
+            } catch (e: Exception) {
+                if (cont.isActive) cont.resumeWithException(e)
+            }
+        }
+    }
 
     // ---------------------------------------------------------------- live analysis
 

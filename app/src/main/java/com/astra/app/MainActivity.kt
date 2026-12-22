@@ -30,8 +30,15 @@ import com.astra.app.ui.AstraTheme
 import com.astra.app.ui.CameraScreen
 import com.astra.app.ui.GalleryScreen
 import com.astra.app.ui.ProbeScreen
+import com.astra.app.ui.AstroCaptureScreen
+import com.astra.app.ui.ObservatoryScreen
+import com.astra.app.ui.SessionScreen
+import com.astra.app.ui.SessionSelection
+import com.astra.app.ui.StackingScreen
+import com.astra.app.ui.StartrailScreen
+import com.astra.app.ui.TimelapseScreen
 
-enum class Screen { CAMERA, GALLERY, HARDWARE }
+enum class Screen { CAMERA, GALLERY, HARDWARE, ASTRO, OBSERVATORY, SESSIONS, STACKING, STARTRAIL, TIMELAPSE }
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -49,11 +56,23 @@ class MainActivity : ComponentActivity() {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     if (granted) {
                         var screen by remember { mutableStateOf(Screen.CAMERA) }
+                        val plan = viewModel<PlanViewModel>()
+                        val proc = viewModel<ProcViewModel>()
+                        val obs = viewModel<ObsViewModel>()
                         BackHandler(enabled = screen != Screen.CAMERA) { screen = Screen.CAMERA }
                         when (screen) {
                             Screen.CAMERA -> CameraScreen(viewModel<CameraViewModel>()) { screen = it }
                             Screen.GALLERY -> GalleryScreen { screen = Screen.CAMERA }
                             Screen.HARDWARE -> ProbeScreen(viewModel<ProbeViewModel>()) { screen = Screen.CAMERA }
+                            Screen.ASTRO -> AstroCaptureScreen(plan, { screen = Screen.CAMERA }, { screen = Screen.SESSIONS })
+                            Screen.OBSERVATORY -> ObservatoryScreen(obs, { screen = Screen.CAMERA }) {
+                                SessionSelection.id = it
+                                screen = Screen.SESSIONS
+                            }
+                            Screen.SESSIONS -> SessionScreen(plan) { screen = Screen.CAMERA }
+                            Screen.STACKING -> StackingScreen(plan, proc, { screen = Screen.CAMERA }, { screen = Screen.GALLERY })
+                            Screen.STARTRAIL -> StartrailScreen(plan, proc, { screen = Screen.CAMERA }, { screen = Screen.SESSIONS })
+                            Screen.TIMELAPSE -> TimelapseScreen(plan, proc, { screen = Screen.CAMERA }, { screen = Screen.SESSIONS })
                         }
                     } else {
                         Column(

@@ -131,7 +131,7 @@ object NightPlanner {
         }
         val lastLightEnd = tasks.filter { it.kind == "LIGHTS" }.maxOfOrNull { it.endMs }
         if (lastLightEnd != null) {
-            var t = lastLightEnd
+            var t: Long = lastLightEnd
             fun calib(kind: String, n: Int, e: Long, i: Int, title: String) {
                 if (n <= 0) return
                 tasks += PlannedTask("CALIB", title, t, t + mins(20), AstraJson.encodeToString(CalibParams(kind, n, e, i, hw.infinity)))

@@ -288,6 +288,12 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
                             fontSize = 22.sp, color = AstraColors.Ink,
                         )
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            DropdownMenuItem(text = { Text("Astro capture") }, onClick = { menuOpen = false; onNavigate(Screen.ASTRO) })
+                            DropdownMenuItem(text = { Text("Observatory") }, onClick = { menuOpen = false; onNavigate(Screen.OBSERVATORY) })
+                            DropdownMenuItem(text = { Text("Sessions") }, onClick = { menuOpen = false; onNavigate(Screen.SESSIONS) })
+                            DropdownMenuItem(text = { Text("Stacking") }, onClick = { menuOpen = false; onNavigate(Screen.STACKING) })
+                            DropdownMenuItem(text = { Text("Startrail") }, onClick = { menuOpen = false; onNavigate(Screen.STARTRAIL) })
+                            DropdownMenuItem(text = { Text("Timelapse") }, onClick = { menuOpen = false; onNavigate(Screen.TIMELAPSE) })
                             DropdownMenuItem(text = { Text("Gallery") }, onClick = { menuOpen = false; onNavigate(Screen.GALLERY) })
                             DropdownMenuItem(text = { Text("Hardware profile") }, onClick = { menuOpen = false; onNavigate(Screen.HARDWARE) })
                         }
