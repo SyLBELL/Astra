@@ -9,6 +9,7 @@ ASTRA is an Android astrophotography application using Kotlin, Jetpack Compose, 
 - Preserve original RAW files by default. Any explicit deletion must be clearly confirmed by the user.
 - Keep JNI declarations and C++ exports in sync. Update both sides when changing a contract.
 - Consider memory, storage, battery and thermal limits for long jobs. Avoid retaining full-resolution frames for an entire session.
+- When changing a user-facing feature, update the relevant [user guide](docs/user-guide/README.md) and screenshot plan. Mark device verification as pending when it has not been performed.
 - Treat device measurements as specific to the tested unit. Validate other devices through Camera2.
 - Use a branch per task and coordinate changes to shared contracts. Open a pull request for review when publishing changes.
 

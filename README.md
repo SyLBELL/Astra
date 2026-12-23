@@ -2,6 +2,10 @@
 
 Android astrophotography application for manual Camera2 capture, RAW sequences, stacking, startrails, timelapse and observation planning.
 
+## User guide
+
+See the [ASTRA user guide](docs/user-guide/README.md) and [screenshot plan](docs/user-guide/screenshot-plan.md).
+
 ## Build
 
 Use JDK 17, Gradle 8.9, Android SDK 35, NDK 26.3.11579264 and CMake 3.22.1.

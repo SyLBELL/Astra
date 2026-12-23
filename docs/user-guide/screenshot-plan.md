@@ -1,0 +1,27 @@
+# Rencana screenshot ASTRA
+
+Ambil setelah Infinix tersedia. Gunakan orientasi potret, hindari informasi lokasi pribadi dan catat versi aplikasi. Nama berurutan memudahkan penempatan di panduan.
+
+| Urutan | Nama berkas | Layar | Kondisi |
+|---|---|---|---|
+| 01 | 01-camera.png | Camera | Preview dan kontrol manual |
+| 02 | 02-overlays.png | Camera | Grid, Peak, Stars, Level, Lock terlihat |
+| 03 | 03-camera-controls.png | Camera controls | Dialog exposure dan white balance |
+| 04 | 04-countdown.png | Shoot | Hitung mundur aktif, batalkan jika perlu |
+| 05 | 05-focus.png | Focus | Bantuan fokus |
+| 06 | 06-check.png | Check | Tanpa menjalankan pengujian panjang |
+| 07 | 07-gallery.png | Gallery | Photos dan Logs and reports |
+| 08 | 08-astro.png | Astro capture | Preset dan pengaturan |
+| 09 | 09-observatory.png | Observatory | Night dan grafik |
+| 10 | 10-observatory-plan.png | Observatory | Target dan rencana malam |
+| 11 | 11-startrail.png | Startrail | Capture preset dan pengaturan |
+| 12 | 12-trail-processing.png | Startrail | Pilihan pemrosesan jika sesi tersedia |
+| 13 | 13-timelapse.png | Timelapse | Mode, interval dan video |
+| 14 | 14-stacking.png | Stacking | Pilihan metode jika sesi tersedia |
+| 15 | 15-sessions.png | Sessions | Daftar atau status sesi |
+| 16 | 16-hardware.png | Hardware profile | Profil kamera |
+| 17 | 17-about.png | About | Logo horizontal |
+
+Simpan gambar yang sudah diperiksa di docs/user-guide/images/. Tambahkan gambar ke halaman terkait setelah pengambilan. Jika layar panjang, ambil beberapa bagian dengan akhiran -a, -b. Lewati layar yang memerlukan data yang belum tersedia dan catat alasannya.
+
+Navigasi dan screenshot saja tidak memerlukan pengambilan foto. Jangan menekan Start, Test RAW, Delete atau tombol pemrosesan tanpa persetujuan pengguna. Untuk countdown, batalkan sebelum shutter mengambil foto jika tidak sedang menguji capture.
