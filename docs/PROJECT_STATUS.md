@@ -4,7 +4,7 @@
 
 - Integration commit 474607c compiled locally with Kotlin, JNI and C++ for the configured Android ABIs.
 - GitHub Actions run [51113931311](https://github.com/SyLBELL/Astra/actions/runs/51113931311) succeeded on commit 6a554bd and produced the debug APK artifact.
-- Earlier Infinix X6873 observations are recorded below. The newly integrated phases have not been verified on the device in this work.
+- Earlier Infinix X6873 observations are recorded below. On 2026-12-23, basic JPEG and RAW capture, manual 8 s exposure and reported focus positions were checked on the Infinix X6873. Auto exposure and white balance controls were exercised in the UI. See [the device handoff](handoffs/2026-12-23-codex-infinix-camera-validation.md) for limits.
 
 ## Feature status
 
@@ -26,7 +26,7 @@ The previously tested Infinix X6873 exposed cameras 0 and 1, with 4000 × 3000 R
 ## Open work
 
 - Validate integrated capture, processing and recovery on the reference device.
-- Validate the new camera white balance, automatic exposure compensation and independent lock controls on the reference device. Manual focus lock is enforced in the app.
+- Verify actual white balance and AE lock behavior and exposure compensation under controlled lighting. Validate optical infinity focus on stars. Manual focus lock is enforced in the app.
 - Measure full-resolution stacking memory and tune thread limits on the device.
 - Validate presets using real RAW frames and compare output quality.
 - Assess the need for OpenCV, LibRaw and GPU acceleration. Current processing uses custom C++ routines and does not include those libraries.
