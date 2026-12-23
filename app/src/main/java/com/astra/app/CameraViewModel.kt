@@ -2,11 +2,13 @@ package com.astra.app
 
 import android.app.Application
 import android.hardware.camera2.CameraMetadata
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.astra.app.camera.Advisor
 import com.astra.app.camera.Analysis
 import com.astra.app.camera.CameraEngine
+import com.astra.app.camera.CaptureDelay
 import com.astra.app.camera.CaptureFormat
 import com.astra.app.camera.CapabilityProbe
 import com.astra.app.camera.FrameReport
@@ -17,6 +19,7 @@ import com.astra.app.device.RunLog
 import com.astra.app.device.readDeviceInfo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -74,6 +77,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     private val history = ArrayDeque<Float>()
     private var sweepJob: Job? = null
     private var checkJob: Job? = null
+    private var countdownJob: Job? = null
+    private val _shootCountdown = MutableStateFlow(0)
+    val shootCountdown: StateFlow<Int> = _shootCountdown.asStateFlow()
 
     init {
         val mainId = DeviceProfiles.selectMainCamera(CapabilityProbe(app).probeAll())?.cameraId ?: "0"
@@ -124,9 +130,32 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         engine.captureUser(f)
     }
 
+    fun startTimedCapture() {
+        if (countdownJob?.isActive == true || !engine.state.value.ready || engine.state.value.capturing) return
+        val deadline = SystemClock.elapsedRealtime() + CaptureDelay.DURATION_MS
+        _shootCountdown.value = CaptureDelay.secondsRemaining(deadline, SystemClock.elapsedRealtime())
+        countdownJob = viewModelScope.launch {
+            while (true) {
+                val remaining = CaptureDelay.secondsRemaining(deadline, SystemClock.elapsedRealtime())
+                _shootCountdown.value = remaining
+                if (remaining == 0) break
+                delay(100)
+            }
+            countdownJob = null
+            if (engine.state.value.ready && !engine.state.value.capturing) capture()
+        }
+    }
+
+    fun cancelShootCountdown() {
+        countdownJob?.cancel()
+        countdownJob = null
+        _shootCountdown.value = 0
+    }
+
     fun setMode(m: Mode) {
         val old = _mode.value
         if (m == old) return
+        cancelShootCountdown()
         if (old == Mode.FOCUS) {
             sweepJob?.cancel()
             update(force = true) { it.copy(zoom = zoomBeforeFocus) }

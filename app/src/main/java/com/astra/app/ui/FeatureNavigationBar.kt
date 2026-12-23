@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -31,19 +30,13 @@ internal data class FeatureAction(
     val onClick: () -> Unit,
 )
 
-/** Gallery remains visible while the other camera features scroll horizontally. */
+/** Secondary camera features scroll horizontally. */
 @Composable
-internal fun FeatureNavigationBar(onGallery: () -> Unit, actions: List<FeatureAction>) {
+internal fun FeatureNavigationBar(actions: List<FeatureAction>) {
     Row(
         Modifier.fillMaxWidth().height(54.dp).background(Color(0xFF101117)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        FeatureButton(
-            FeatureAction("Gallery", onClick = onGallery),
-            Modifier.padding(start = 8.dp, end = 6.dp),
-            pinned = true,
-        )
-        Box(Modifier.width(1.dp).height(28.dp).background(Color(0xFF383B49)))
         Row(
             Modifier.weight(1f).fillMaxHeight().horizontalScroll(rememberScrollState())
                 .padding(horizontal = 8.dp),
@@ -56,18 +49,18 @@ internal fun FeatureNavigationBar(onGallery: () -> Unit, actions: List<FeatureAc
 }
 
 @Composable
-private fun FeatureButton(action: FeatureAction, modifier: Modifier = Modifier, pinned: Boolean = false) {
+internal fun FeatureButton(action: FeatureAction, modifier: Modifier = Modifier, compact: Boolean = false) {
     val shape = RoundedCornerShape(8.dp)
-    val highlighted = pinned || action.checked == true
+    val highlighted = action.checked == true
     Box(
-        modifier.height(46.dp).clip(shape)
+        modifier.height(if (compact) 44.dp else 46.dp).clip(shape)
             .background(if (highlighted) Color(0xFF252932) else Color(0xFF171922))
             .border(1.dp, if (highlighted) AstraColors.Amber else Color(0xFF383B49), shape)
             .semantics {
                 if (action.checked != null) stateDescription = if (action.checked) "On" else "Off"
             }
             .clickable(onClick = action.onClick)
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = if (compact) 3.dp else 12.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(

@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.PowerManager
 import com.astra.app.astro.Astro
 import com.astra.app.camera.CameraEngine
+import com.astra.app.camera.CaptureDelay
 import com.astra.app.camera.ManualSettings
 import com.astra.app.camera.SessionFrame
 import com.astra.app.data.AstraDb
@@ -163,6 +164,7 @@ class SessionRunner(private val app: Context, private val sessionId: Long) {
             if (!e.awaitReady(20_000)) throw StopSession("Camera not available: ${e.state.value.error ?: "timeout"}. Open ASTRA and press Resume.", "PAUSED")
             log("Camera ready. JPEG stream: ${e.state.value.jpegSupported}")
             delay(1500) // warm-up of the pipeline
+            var startDelayPending = tasks.none { it.framesDone > 0 }
             for ((i, t0) in tasks.withIndex()) {
                 var t = t0
                 ui { it.copy(taskIndex = i + 1, taskTitle = t.title, framesDone = t.framesDone, framesPlanned = t.framesPlanned) }
@@ -174,6 +176,10 @@ class SessionRunner(private val app: Context, private val sessionId: Long) {
                     continue
                 }
                 if (t.startMs > now()) waitUntil(t.startMs, "Waiting for ${Astro.fmt(t.startMs)}: ${t.title}")
+                if (startDelayPending) {
+                    startDelayPending = false
+                    waitUntil(now() + CaptureDelay.DURATION_MS, "Starting session after 10 s delay")
+                }
                 t = t.copy(state = "RUNNING"); db.tasks().update(t)
                 log("Task started: ${t.title}")
                 try {

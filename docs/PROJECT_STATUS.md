@@ -46,3 +46,7 @@ On branch `antigravity/stacking-ram`, native full-resolution stacking peak RAM i
 ## Branding build verification
 
 The adaptive icon, splash resources and About screen build successfully with local Gradle 8.9. Unit tests passed. Launcher masking and themed icons remain unverified on hardware. See [branding handoff](handoffs/2026-12-23-codex-branding.md).
+
+## Capture delay build verification
+
+The camera control layout and 10-second capture delay build successfully with local Gradle 8.9. Unit tests passed. Device timing and layout remain unverified. See [capture delay handoff](handoffs/2026-12-23-codex-capture-delay.md).

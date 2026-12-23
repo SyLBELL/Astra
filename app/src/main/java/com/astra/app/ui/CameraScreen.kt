@@ -123,6 +123,7 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
     val s by vm.settings.collectAsStateWithLifecycle()
     val mode by vm.mode.collectAsStateWithLifecycle()
     val locked by vm.locked.collectAsStateWithLifecycle()
+    val countdown by vm.shootCountdown.collectAsStateWithLifecycle()
     val format by vm.format.collectAsStateWithLifecycle()
     val focus by vm.focus.collectAsStateWithLifecycle()
     val check by vm.check.collectAsStateWithLifecycle()
@@ -144,11 +145,12 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
         view.keepScreenOn = true
         onDispose {
             view.keepScreenOn = false
+            vm.cancelShootCountdown()
             engine.detach()
         }
     }
     // The camera must be released when the app is not visible and re-opened when it comes back.
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { engine.note("lifecycle ON_STOP"); engine.stop() }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { vm.cancelShootCountdown(); engine.note("lifecycle ON_STOP"); engine.stop() }
     LifecycleEventEffect(Lifecycle.Event.ON_START) { engine.note("lifecycle ON_START"); engine.start() }
 
     // exposure countdown
@@ -193,7 +195,7 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.weight(1f).fillMaxWidth().background(Color.Black)) {
             // ============================================================ preview (constant size in every mode)
-            Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black), contentAlignment = Alignment.Center) {
+            Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black), contentAlignment = Alignment.BottomCenter) {
                 Box(Modifier.aspectRatio(engine.displayAspect)) {
                     AndroidView(
                         modifier = Modifier.fillMaxSize(),
@@ -262,6 +264,14 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
                     }
 
                     // ---- exposure countdown (the preview is physically paused while the sensor exposes)
+                    if (countdown > 0) {
+                        Box(Modifier.fillMaxSize().background(Color(0x33000000)), contentAlignment = Alignment.Center) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("$countdown", fontSize = 48.sp, fontFamily = FontFamily.Monospace, color = AstraColors.Ink)
+                                Text("Keep still · tap shutter to cancel", color = AstraColors.Ink, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
                     if (es.capturing) {
                         Box(Modifier.fillMaxSize().background(Color(0x55000000)), contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -340,8 +350,20 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
                 }
             }
 
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                listOf(
+                    FeatureAction("Grid", showGrid) { showGrid = !showGrid },
+                    FeatureAction("Peak", showPeaking) { showPeaking = !showPeaking },
+                    FeatureAction("Stars", showStars) { showStars = !showStars; vm.setStarOverlay(showStars) },
+                    FeatureAction("Level", showLevel) { showLevel = !showLevel },
+                    FeatureAction(if (locked) "Locked" else "Lock", locked) { vm.toggleLock() },
+                ).forEach { action -> FeatureButton(action, Modifier.weight(1f), compact = true) }
+            }
             FeatureNavigationBar(
-                onGallery = { onNavigate(Screen.GALLERY) },
                 actions = listOf(
                     FeatureAction("Camera controls") { showControls = true },
                     FeatureAction("Astro capture") { onNavigate(Screen.ASTRO) },
@@ -352,11 +374,7 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
                     FeatureAction("Timelapse") { onNavigate(Screen.TIMELAPSE) },
                     FeatureAction("Hardware profile") { onNavigate(Screen.HARDWARE) },
                     FeatureAction("About") { onNavigate(Screen.ABOUT) },
-                    FeatureAction("Grid", showGrid) { showGrid = !showGrid },
-                    FeatureAction("Peak", showPeaking) { showPeaking = !showPeaking },
-                    FeatureAction("Stars", showStars) { showStars = !showStars; vm.setStarOverlay(showStars) },
-                    FeatureAction("Level", showLevel) { showLevel = !showLevel },
-                    FeatureAction(if (locked) "Locked" else "Lock", locked) { vm.toggleLock() },
+
                 ),
             )
         }
@@ -428,14 +446,14 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
             Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ModeTabs(mode, Modifier.weight(1f)) { vm.setMode(it) }
+            ModeTabs(mode, Modifier.weight(1f), onSelect = { vm.setMode(it) }, onGallery = { onNavigate(Screen.GALLERY) })
             Spacer(Modifier.width(12.dp))
             ShutterButton(
-                enabled = es.ready && !es.capturing,
-                capturing = es.capturing,
+                enabled = countdown > 0 || (es.ready && !es.capturing),
+                capturing = es.capturing || countdown > 0,
                 progress = progress,
-                label = if (remainingS > 0f) "%.0f".format(remainingS) else "..",
-            ) { vm.capture() }
+                label = if (countdown > 0) "$countdown" else if (remainingS > 0f) "%.0f".format(remainingS) else "..",
+            ) { if (countdown > 0) vm.cancelShootCountdown() else vm.startTimedCapture() }
         }
     }
 }
@@ -443,8 +461,15 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
 // ====================================================================== building blocks
 
 @Composable
-private fun ModeTabs(mode: Mode, modifier: Modifier, onSelect: (Mode) -> Unit) {
+private fun ModeTabs(mode: Mode, modifier: Modifier, onSelect: (Mode) -> Unit, onGallery: () -> Unit) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            "Gallery",
+            Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(Color(0xFF12141C))
+                .border(1.dp, Color(0xFF2A2C36), RoundedCornerShape(8.dp))
+                .clickable(onClick = onGallery).padding(vertical = 12.dp),
+            textAlign = TextAlign.Center, color = AstraColors.Dim, style = MaterialTheme.typography.labelLarge,
+        )
         listOf(Mode.SHOOT to "Shoot", Mode.FOCUS to "Focus", Mode.CHECK to "Check").forEach { (m, title) ->
             val on = m == mode
             Text(
