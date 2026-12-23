@@ -54,6 +54,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.astra.app.device.GalleryItem
 import com.astra.app.device.GalleryRepo
+import com.astra.app.device.LogCategory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -73,6 +74,7 @@ fun GalleryScreen(onBack: () -> Unit) {
     var tab by remember { mutableStateOf(0) }
     var openPhoto by remember { mutableStateOf<GalleryItem?>(null) }
     var openLog by remember { mutableStateOf<GalleryItem?>(null) }
+    var logCategory by remember { mutableStateOf<LogCategory?>(null) }
 
     fun reload() {
         scope.launch {
@@ -116,17 +118,34 @@ fun GalleryScreen(onBack: () -> Unit) {
                 }
             }
         } else {
+            val grouped = logs.groupBy { LogCategory.fromName(it.name) }
             if (logs.isEmpty()) {
-                Text("No logs yet. Every test writes one to Download/ASTRA experimental log/.", Modifier.padding(16.dp), color = AstraColors.Dim)
-            }
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(logs, key = { it.uri.toString() }) { item ->
-                    Column(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(AstraColors.Panel)
-                            .clickable { openLog = item }.padding(10.dp),
-                    ) {
-                        Text(item.name, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium)
-                        Text("${fmtDate(item.dateMs)}   ${fmtSize(item.size)}", color = AstraColors.Dim, style = MaterialTheme.typography.bodySmall)
+                Text("No logs yet.", Modifier.padding(16.dp), color = AstraColors.Dim)
+            } else if (logCategory == null) {
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(LogCategory.values().filter { grouped[it]?.isNotEmpty() == true }) { category ->
+                        Text(
+                            category.folder + " (" + grouped[category].orEmpty().size + ")",
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(AstraColors.Panel)
+                                .clickable { logCategory = category }.padding(12.dp),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+            } else {
+                Column(Modifier.fillMaxSize()) {
+                    TextButton(onClick = { logCategory = null }) { Text("All log folders") }
+                    Text(logCategory?.folder.orEmpty(), Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.titleMedium)
+                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(grouped[logCategory].orEmpty(), key = { it.uri.toString() }) { item ->
+                            Column(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(AstraColors.Panel)
+                                    .clickable { openLog = item }.padding(10.dp),
+                            ) {
+                                Text(item.name, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium)
+                                Text(fmtDate(item.dateMs) + "   " + fmtSize(item.size), color = AstraColors.Dim, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
                     }
                 }
             }

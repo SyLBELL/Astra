@@ -10,7 +10,7 @@ Ambil setelah Infinix tersedia. Gunakan orientasi potret, hindari informasi loka
 | 04 | 04-countdown.png | Shoot | Hitung mundur aktif, batalkan jika perlu |
 | 05 | 05-focus.png | Focus | Bantuan fokus |
 | 06 | 06-check.png | Check | Tanpa menjalankan pengujian panjang |
-| 07 | 07-gallery.png | Gallery | Photos dan Logs and reports |
+| 07 | 07-gallery.png | Gallery | Photos, folder Logs and reports dan isi kategori |
 | 08 | 08-astro.png | Astro capture | Preset dan pengaturan |
 | 09 | 09-observatory.png | Observatory | Night dan grafik |
 | 10 | 10-observatory-plan.png | Observatory | Target dan rencana malam |

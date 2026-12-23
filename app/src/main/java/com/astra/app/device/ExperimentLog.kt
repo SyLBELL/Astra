@@ -9,7 +9,7 @@ import java.util.Locale
 
 /**
  * Development logs: every experiment (capture, focus sweep, exposure check, linearity test, camera
- * session, crash) writes one text file to Download/ASTRA experimental log/ when it finishes.
+ * session, crash) writes a text file to its category under Download/ASTRA experimental log/.
  */
 object ExperimentLog {
     const val FOLDER = "ASTRA experimental log"
@@ -43,7 +43,7 @@ class RunLog(private val ctx: Context, private val feature: String) {
         log("OUTCOME: $outcome")
         done = true
         return try {
-            PublicStorage.saveToDownloads(ctx, "${feature}_$stamp.log", "text/plain", ExperimentLog.FOLDER) {
+            PublicStorage.saveToDownloads(ctx, "${feature}_$stamp.log", "text/plain", "${ExperimentLog.FOLDER}/${LogCategory.fromName(feature).folder}") {
                 it.write(sb.toString().toByteArray())
             }.path
         } catch (e: Exception) {

@@ -18,7 +18,9 @@ Pilih Check untuk Test frame atau Linearity. Jika rekomendasi tersedia, Apply me
 
 ## Gallery
 
-Pilih Gallery di bar mode. Photos menampilkan foto dan hasil yang ditemukan ASTRA. Ketuk foto untuk membuka detailnya. Logs and reports menampilkan catatan pengujian. Refresh memuat ulang daftar.
+Pilih Gallery di bar mode. Photos menampilkan foto dan hasil yang ditemukan ASTRA. Ketuk foto untuk membuka detailnya. Logs and reports menampilkan folder kategori. Pilih Crash, Camera, Focus, Exposure, Sessions, Processing, Observatory atau Hardware jika tersedia, lalu ketuk berkas untuk membacanya. All log folders kembali ke daftar kategori. Refresh memuat ulang daftar.
+
+Log baru disimpan di Download/ASTRA experimental log/ dalam subfolder kategori. Log lama tetap di lokasi semula dan dikelompokkan di Gallery berdasarkan nama.
 
 ## Astro capture
 

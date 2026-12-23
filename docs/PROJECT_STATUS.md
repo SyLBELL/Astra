@@ -58,3 +58,7 @@ The chart clipping fix builds and unit tests pass locally. Device visual verific
 ## Full altitude plot verification
 
 The expanded Observatory plot and feature screen insets build successfully and unit tests pass locally. Device visual verification remains pending. See [plot handoff](handoffs/2026-12-23-codex-full-altitude-plot.md).
+
+## Log folder verification
+
+New logs and hardware reports are grouped in category subfolders. Gallery also groups legacy files without moving them. Local Gradle 8.9 debug build and unit tests passed. Device verification remains pending. See [log folder handoff](handoffs/2026-12-23-codex-log-folders.md).

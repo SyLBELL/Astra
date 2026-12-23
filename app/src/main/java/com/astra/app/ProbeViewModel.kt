@@ -11,6 +11,8 @@ import com.astra.app.camera.RawTestCapture
 import com.astra.app.camera.RawTestResult
 import com.astra.app.device.DeviceProfiles
 import com.astra.app.device.PublicStorage
+import com.astra.app.device.ExperimentLog
+import com.astra.app.device.LogCategory
 import com.astra.app.device.readDeviceInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -87,7 +89,7 @@ class ProbeViewModel(app: Application) : AndroidViewModel(app) {
             val name = "astra_hardware_report_${System.currentTimeMillis()}.json"
             runCatching {
                 val text = json.encodeToString(report)
-                PublicStorage.saveToDownloads(getApplication(), name, "application/json") { it.write(text.toByteArray()) }
+                PublicStorage.saveToDownloads(getApplication(), name, "application/json", "${ExperimentLog.FOLDER}/${LogCategory.HARDWARE.folder}") { it.write(text.toByteArray()) }
             }
                 .onSuccess { saved -> _state.update { it.copy(exportedPath = saved.path) } }
                 .onFailure { e -> _state.update { it.copy(error = "Export failed: ${e.message}") } }
