@@ -21,7 +21,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.astra.app.ObsViewModel
@@ -122,22 +121,26 @@ private fun AltitudeChart(info: NightInfo, targetIdx: Int) {
         val t = Astro.TARGETS.getOrNull(targetIdx)?.let { Astro.altitudeSeries(2, it.ra, it.dec, lat, lon, from, to, 10) }
         listOf(sun to Color(0xFFE0A040), moon to Color(0xFFD9D4CF), gc to Color(0xFFD23B3B)) + (if (t != null) listOf(t to Color(0xFF7FB3FF)) else emptyList())
     }
-    Canvas(Modifier.fillMaxWidth().height(150.dp).clipToBounds()) {
+    Canvas(Modifier.fillMaxWidth().height(180.dp).clipToBounds()) {
         val w = size.width; val h = size.height
-        fun y(a: Double) = (h * (1 - (a + 30) / 120.0)).toFloat()
+        val inset = 4.dp.toPx()
+        fun y(a: Double) = (inset + (h - 2 * inset) * (90.0 - a) / 180.0).toFloat()
         fun x(t: Long) = (w * (t - from).toFloat() / (to - from).toFloat())
         info.darkWindow?.let {
             val left = x(it.startMs).coerceIn(0f, w)
             val right = x(it.endMs).coerceIn(0f, w)
             if (right > left) drawRect(Color(0x22FFFFFF), Offset(left, 0f), androidx.compose.ui.geometry.Size(right - left, h))
         }
-        drawLine(Color(0x66FFFFFF), Offset(0f, y(0.0)), Offset(w, y(0.0)), 1f)
+        for (alt in listOf(-45.0, 0.0, 45.0)) {
+            drawLine(if (alt == 0.0) Color(0x66FFFFFF) else Color(0x22FFFFFF),
+                Offset(0f, y(alt)), Offset(w, y(alt)), 1f)
+        }
         for ((s, c) in series) {
             for (i in 1 until s.size) drawLine(c, Offset(x(s[i - 1].first), y(s[i - 1].second)), Offset(x(s[i].first), y(s[i].second)), 2.5f)
         }
     }
     Text(
-        "Altitude from -30 to 90 degrees. Sun amber, Moon white, Galactic Center red" +
+        "Altitude from -90 to 90 degrees. Sun amber, Moon white, Galactic Center red" +
             (if (targetIdx >= 0) ", target blue" else "") + ". Shaded: astronomical night.",
         modifier = Modifier.padding(top = 4.dp),
         color = AstraColors.Dim, style = MaterialTheme.typography.bodySmall,

@@ -54,3 +54,7 @@ The camera control layout and 10-second capture delay build successfully with lo
 ## Observatory chart verification
 
 The chart clipping fix builds and unit tests pass locally. Device visual verification remains pending. See [chart handoff](handoffs/2026-12-23-codex-observatory-chart.md).
+
+## Full altitude plot verification
+
+The expanded Observatory plot and feature screen insets build successfully and unit tests pass locally. Device visual verification remains pending. See [plot handoff](handoffs/2026-12-23-codex-full-altitude-plot.md).
