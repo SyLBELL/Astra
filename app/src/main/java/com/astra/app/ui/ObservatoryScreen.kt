@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.text.KeyboardOptions
@@ -17,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -113,22 +115,31 @@ private fun AltitudeChart(info: NightInfo, targetIdx: Int) {
     val lat = AstraPrefs.lat; val lon = AstraPrefs.lon
     val from = (info.sunset ?: info.windowStartMs + 5 * 3600_000L) - 3600_000L
     val to = (info.sunrise ?: info.windowEndMs - 5 * 3600_000L) + 3600_000L
-    val series = remember(info, targetIdx) {
+    val series = remember(info, targetIdx, lat, lon, from, to) {
         val sun = Astro.altitudeSeries(0, 0.0, 0.0, lat, lon, from, to, 10)
         val moon = Astro.altitudeSeries(1, 0.0, 0.0, lat, lon, from, to, 10)
         val gc = Astro.altitudeSeries(2, Astro.GC_RA, Astro.GC_DEC, lat, lon, from, to, 10)
         val t = Astro.TARGETS.getOrNull(targetIdx)?.let { Astro.altitudeSeries(2, it.ra, it.dec, lat, lon, from, to, 10) }
         listOf(sun to Color(0xFFE0A040), moon to Color(0xFFD9D4CF), gc to Color(0xFFD23B3B)) + (if (t != null) listOf(t to Color(0xFF7FB3FF)) else emptyList())
     }
-    Canvas(Modifier.fillMaxWidth().height(150.dp)) {
+    Canvas(Modifier.fillMaxWidth().height(150.dp).clipToBounds()) {
         val w = size.width; val h = size.height
         fun y(a: Double) = (h * (1 - (a + 30) / 120.0)).toFloat()
         fun x(t: Long) = (w * (t - from).toFloat() / (to - from).toFloat())
-        info.darkWindow?.let { drawRect(Color(0x22FFFFFF), Offset(x(it.startMs), 0f), androidx.compose.ui.geometry.Size(x(it.endMs) - x(it.startMs), h)) }
+        info.darkWindow?.let {
+            val left = x(it.startMs).coerceIn(0f, w)
+            val right = x(it.endMs).coerceIn(0f, w)
+            if (right > left) drawRect(Color(0x22FFFFFF), Offset(left, 0f), androidx.compose.ui.geometry.Size(right - left, h))
+        }
         drawLine(Color(0x66FFFFFF), Offset(0f, y(0.0)), Offset(w, y(0.0)), 1f)
         for ((s, c) in series) {
             for (i in 1 until s.size) drawLine(c, Offset(x(s[i - 1].first), y(s[i - 1].second)), Offset(x(s[i].first), y(s[i].second)), 2.5f)
         }
     }
-    Text("Altitude from -30 to 90 degrees. Sun amber, Moon white, Galactic Center red" + (if (targetIdx >= 0) ", target blue" else "") + ". Shaded: astronomical night.", color = AstraColors.Dim, style = MaterialTheme.typography.bodySmall)
+    Text(
+        "Altitude from -30 to 90 degrees. Sun amber, Moon white, Galactic Center red" +
+            (if (targetIdx >= 0) ", target blue" else "") + ". Shaded: astronomical night.",
+        modifier = Modifier.padding(top = 4.dp),
+        color = AstraColors.Dim, style = MaterialTheme.typography.bodySmall,
+    )
 }
