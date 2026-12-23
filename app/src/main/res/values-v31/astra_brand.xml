@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.Astra" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/astra_brand_background</item>
+        <item name="android:windowSplashScreenBackground">@color/astra_brand_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+        <item name="android:statusBarColor">@color/astra_brand_background</item>
+        <item name="android:navigationBarColor">@color/astra_brand_background</item>
+    </style>
+</resources>

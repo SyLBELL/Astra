@@ -351,6 +351,7 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
                     FeatureAction("Startrail") { onNavigate(Screen.STARTRAIL) },
                     FeatureAction("Timelapse") { onNavigate(Screen.TIMELAPSE) },
                     FeatureAction("Hardware profile") { onNavigate(Screen.HARDWARE) },
+                    FeatureAction("About") { onNavigate(Screen.ABOUT) },
                     FeatureAction("Grid", showGrid) { showGrid = !showGrid },
                     FeatureAction("Peak", showPeaking) { showPeaking = !showPeaking },
                     FeatureAction("Stars", showStars) { showStars = !showStars; vm.setStarOverlay(showStars) },

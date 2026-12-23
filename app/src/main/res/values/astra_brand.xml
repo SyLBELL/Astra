@@ -1,0 +1,8 @@
+<resources>
+    <color name="astra_brand_background">#0B1026</color>
+    <style name="Theme.Astra" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@drawable/astra_window_background</item>
+        <item name="android:statusBarColor">@color/astra_brand_background</item>
+        <item name="android:navigationBarColor">@color/astra_brand_background</item>
+    </style>
+</resources>

@@ -8,3 +8,4 @@ app/.cxx/
 .venv/
 __pycache__/
 *.pyc
+.kotlin/

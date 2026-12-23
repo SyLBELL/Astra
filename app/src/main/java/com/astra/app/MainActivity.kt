@@ -31,6 +31,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.astra.app.device.ExperimentLog
 import com.astra.app.session.SessionHub
 import com.astra.app.session.SessionRecovery
+import com.astra.app.ui.AboutScreen
 import com.astra.app.ui.AstraTheme
 import com.astra.app.ui.CameraScreen
 import com.astra.app.ui.GalleryScreen
@@ -43,7 +44,7 @@ import com.astra.app.ui.StackingScreen
 import com.astra.app.ui.StartrailScreen
 import com.astra.app.ui.TimelapseScreen
 
-enum class Screen { CAMERA, GALLERY, HARDWARE, ASTRO, OBSERVATORY, SESSIONS, STACKING, STARTRAIL, TIMELAPSE }
+enum class Screen { CAMERA, GALLERY, HARDWARE, ASTRO, OBSERVATORY, SESSIONS, STACKING, STARTRAIL, TIMELAPSE, ABOUT }
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -70,6 +71,7 @@ class MainActivity : ComponentActivity() {
                         BackHandler(enabled = screen != Screen.CAMERA) { screen = Screen.CAMERA }
                         when (screen) {
                             Screen.CAMERA -> CameraScreen(viewModel<CameraViewModel>()) { screen = it }
+                            Screen.ABOUT -> AboutScreen { screen = Screen.CAMERA }
                             Screen.GALLERY -> GalleryScreen { screen = Screen.CAMERA }
                             Screen.HARDWARE -> ProbeScreen(viewModel<ProbeViewModel>()) { screen = Screen.CAMERA }
                             Screen.ASTRO -> AstroCaptureScreen(plan, { screen = Screen.CAMERA }, { screen = Screen.SESSIONS })
