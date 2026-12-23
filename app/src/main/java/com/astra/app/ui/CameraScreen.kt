@@ -32,8 +32,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -134,7 +132,6 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
     var showPeaking by remember { mutableStateOf(true) }
     var showLevel by remember { mutableStateOf(true) }
     var showStars by remember { mutableStateOf(false) }
-    var menuOpen by remember { mutableStateOf(false) }
     var showControls by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(Param.SHUTTER) }
     val roll = rememberRoll()
@@ -194,114 +191,94 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
     val focusT = if (lim.minFocusDiopters > 0f) sqrt(s.focusDiopters / lim.minFocusDiopters).coerceIn(0f, 1f) else 0f
 
     Column(Modifier.fillMaxSize()) {
-        // ============================================================ preview (constant size in every mode)
-        Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black), contentAlignment = Alignment.Center) {
-            Box(Modifier.aspectRatio(engine.displayAspect)) {
-                AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = { ctx ->
-                        TextureView(ctx).apply {
-                            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                                override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
-                                    engine.attach(st)
+        Column(Modifier.weight(1f).fillMaxWidth().background(Color.Black)) {
+            // ============================================================ preview (constant size in every mode)
+            Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black), contentAlignment = Alignment.Center) {
+                Box(Modifier.aspectRatio(engine.displayAspect)) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { ctx ->
+                            TextureView(ctx).apply {
+                                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                                    override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                                        engine.attach(st)
+                                    }
+                                    override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
+                                    override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                                        engine.detach()
+                                        return true
+                                    }
+                                    override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
                                 }
-                                override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
-                                override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
-                                    engine.detach()
-                                    return true
+                            }
+                        },
+                    )
+                    Canvas(Modifier.fillMaxSize()) {
+                        val rot = engine.sensorOrientation
+                        if (showGrid) {
+                            for (i in 1..2) {
+                                drawLine(Color(0x55FFFFFF), Offset(size.width * i / 3f, 0f), Offset(size.width * i / 3f, size.height), 1f)
+                                drawLine(Color(0x55FFFFFF), Offset(0f, size.height * i / 3f), Offset(size.width, size.height * i / 3f), 1f)
+                            }
+                        }
+                        if (showPeaking && mode != Mode.FOCUS && a != null) {
+                            val swap = rot % 180 == 90
+                            val cols = if (swap) a.gridH else a.gridW
+                            val rows = if (swap) a.gridW else a.gridH
+                            val radius = minOf(size.width / cols, size.height / rows) * 0.3f
+                            for (gy in 0 until a.gridH) {
+                                for (gx in 0 until a.gridW) {
+                                    if (!a.peak[gy * a.gridW + gx]) continue
+                                    val (du, dv) = mapRot((gx + 0.5f) / a.gridW, (gy + 0.5f) / a.gridH, rot)
+                                    drawCircle(Color(0x88FF5A5A), radius, Offset(du * size.width, dv * size.height))
                                 }
-                                override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
                             }
                         }
-                    },
-                )
-                Canvas(Modifier.fillMaxSize()) {
-                    val rot = engine.sensorOrientation
-                    if (showGrid) {
-                        for (i in 1..2) {
-                            drawLine(Color(0x55FFFFFF), Offset(size.width * i / 3f, 0f), Offset(size.width * i / 3f, size.height), 1f)
-                            drawLine(Color(0x55FFFFFF), Offset(0f, size.height * i / 3f), Offset(size.width, size.height * i / 3f), 1f)
-                        }
-                    }
-                    if (showPeaking && mode != Mode.FOCUS && a != null) {
-                        val swap = rot % 180 == 90
-                        val cols = if (swap) a.gridH else a.gridW
-                        val rows = if (swap) a.gridW else a.gridH
-                        val radius = minOf(size.width / cols, size.height / rows) * 0.3f
-                        for (gy in 0 until a.gridH) {
-                            for (gx in 0 until a.gridW) {
-                                if (!a.peak[gy * a.gridW + gx]) continue
-                                val (du, dv) = mapRot((gx + 0.5f) / a.gridW, (gy + 0.5f) / a.gridH, rot)
-                                drawCircle(Color(0x88FF5A5A), radius, Offset(du * size.width, dv * size.height))
+                        if ((showStars || mode == Mode.FOCUS) && a != null && a.stars.isNotEmpty()) {
+                            textPaint.textSize = 11.dp.toPx()
+                            val scale = engine.sensorPxPerAnalysisPx(s.zoom)
+                            val shown = a.stars.sortedByDescending { it.peak }.take(if (mode == Mode.FOCUS) 12 else 40)
+                            shown.forEachIndexed { i, star ->
+                                val (du, dv) = mapRot(star.x / a.frameW, star.y / a.frameH, rot)
+                                val c = Offset(du * size.width, dv * size.height)
+                                drawCircle(if (star.saturated) AstraColors.Amber else AstraColors.Ink, 9.dp.toPx(), c, style = Stroke(width = 1.5f))
+                                if (mode == Mode.FOCUS && i < 3) {
+                                    drawContext.canvas.nativeCanvas.drawText(
+                                        "%.1f".format(star.hfr * scale), c.x + 12.dp.toPx(), c.y + 4.dp.toPx(), textPaint)
+                                }
                             }
                         }
-                    }
-                    if ((showStars || mode == Mode.FOCUS) && a != null && a.stars.isNotEmpty()) {
-                        textPaint.textSize = 11.dp.toPx()
-                        val scale = engine.sensorPxPerAnalysisPx(s.zoom)
-                        val shown = a.stars.sortedByDescending { it.peak }.take(if (mode == Mode.FOCUS) 12 else 40)
-                        shown.forEachIndexed { i, star ->
-                            val (du, dv) = mapRot(star.x / a.frameW, star.y / a.frameH, rot)
-                            val c = Offset(du * size.width, dv * size.height)
-                            drawCircle(if (star.saturated) AstraColors.Amber else AstraColors.Ink, 9.dp.toPx(), c, style = Stroke(width = 1.5f))
-                            if (mode == Mode.FOCUS && i < 3) {
-                                drawContext.canvas.nativeCanvas.drawText(
-                                    "%.1f".format(star.hfr * scale), c.x + 12.dp.toPx(), c.y + 4.dp.toPx(), textPaint)
+                        if (showLevel) {
+                            val c = center
+                            val level = abs(roll) < 0.5f
+                            drawLine(Color(0x55FFFFFF), Offset(c.x - 24.dp.toPx(), c.y), Offset(c.x + 24.dp.toPx(), c.y), 2f)
+                            rotate(roll, pivot = c) {
+                                drawLine(
+                                    if (level) AstraColors.Ink else AstraColors.Amber,
+                                    Offset(c.x - size.width * 0.28f, c.y), Offset(c.x + size.width * 0.28f, c.y), 4f,
+                                )
                             }
                         }
                     }
-                    if (showLevel) {
-                        val c = center
-                        val level = abs(roll) < 0.5f
-                        drawLine(Color(0x55FFFFFF), Offset(c.x - 24.dp.toPx(), c.y), Offset(c.x + 24.dp.toPx(), c.y), 2f)
-                        rotate(roll, pivot = c) {
-                            drawLine(
-                                if (level) AstraColors.Ink else AstraColors.Amber,
-                                Offset(c.x - size.width * 0.28f, c.y), Offset(c.x + size.width * 0.28f, c.y), 4f,
-                            )
-                        }
-                    }
-                }
 
-                // ---- exposure countdown (the preview is physically paused while the sensor exposes)
-                if (es.capturing) {
-                    Box(Modifier.fillMaxSize().background(Color(0x55000000)), contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                if (remainingS > 0f) "%.1f".format(remainingS) else "finishing",
-                                fontSize = 44.sp, fontFamily = FontFamily.Monospace, color = AstraColors.Ink,
-                            )
-                            Text(
-                                if (remainingS > 0f) "seconds left, keep still" else "reading the sensor",
-                                color = AstraColors.Dim, style = MaterialTheme.typography.bodySmall,
-                            )
+                    // ---- exposure countdown (the preview is physically paused while the sensor exposes)
+                    if (es.capturing) {
+                        Box(Modifier.fillMaxSize().background(Color(0x55000000)), contentAlignment = Alignment.Center) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    if (remainingS > 0f) "%.1f".format(remainingS) else "finishing",
+                                    fontSize = 44.sp, fontFamily = FontFamily.Monospace, color = AstraColors.Ink,
+                                )
+                                Text(
+                                    if (remainingS > 0f) "seconds left, keep still" else "reading the sensor",
+                                    color = AstraColors.Dim, style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
                         }
                     }
-                }
 
-                // ---- top-left: menu + exposure readout
-                Row(Modifier.align(Alignment.TopStart).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box {
-                        Text(
-                            "\u2261",
-                            Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0x88000000))
-                                .border(1.dp, Color(0xFF6B7080), RoundedCornerShape(8.dp))
-                                .clickable { menuOpen = true }.padding(horizontal = 12.dp, vertical = 2.dp),
-                            fontSize = 22.sp, color = AstraColors.Ink,
-                        )
-                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                            DropdownMenuItem(text = { Text("Camera controls") }, onClick = { menuOpen = false; showControls = true })
-                            DropdownMenuItem(text = { Text("Astro capture") }, onClick = { menuOpen = false; onNavigate(Screen.ASTRO) })
-                            DropdownMenuItem(text = { Text("Observatory") }, onClick = { menuOpen = false; onNavigate(Screen.OBSERVATORY) })
-                            DropdownMenuItem(text = { Text("Sessions") }, onClick = { menuOpen = false; onNavigate(Screen.SESSIONS) })
-                            DropdownMenuItem(text = { Text("Stacking") }, onClick = { menuOpen = false; onNavigate(Screen.STACKING) })
-                            DropdownMenuItem(text = { Text("Startrail") }, onClick = { menuOpen = false; onNavigate(Screen.STARTRAIL) })
-                            DropdownMenuItem(text = { Text("Timelapse") }, onClick = { menuOpen = false; onNavigate(Screen.TIMELAPSE) })
-                            DropdownMenuItem(text = { Text("Gallery") }, onClick = { menuOpen = false; onNavigate(Screen.GALLERY) })
-                            DropdownMenuItem(text = { Text("Hardware profile") }, onClick = { menuOpen = false; onNavigate(Screen.HARDWARE) })
-                        }
-                    }
-                    Column {
+                    // Exposure readout stays over the preview.
+                    Column(Modifier.align(Alignment.TopStart).padding(8.dp)) {
                         Text(
                             (if (s.autoExposure) "Auto exposure" else "${fmtShutter(s.exposureNs)}  ISO ${s.iso}") + "  f/${lim.aperture ?: "?"}",
                             fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall,
@@ -313,63 +290,74 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
                             )
                         }
                     }
-                }
-                // ---- right edge: overlay switches
-                Column(Modifier.align(Alignment.TopEnd).padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OverlayToggle("Grid", showGrid) { showGrid = !showGrid }
-                    OverlayToggle("Peak", showPeaking) { showPeaking = !showPeaking }
-                    OverlayToggle("Stars", showStars) { showStars = !showStars; vm.setStarOverlay(showStars) }
-                    OverlayToggle("Level", showLevel) { showLevel = !showLevel }
-                    OverlayToggle(if (locked) "Locked" else "Lock", locked, onColor = AstraColors.Amber) { vm.toggleLock() }
-                }
 
-                // ---- bottom overlays: different content per mode, but the preview never resizes
-                when (mode) {
-                    Mode.SHOOT -> {
-                        Column(
-                            Modifier.align(Alignment.BottomStart).padding(8.dp)
-                                .clip(RoundedCornerShape(6.dp)).background(Color(0x77000000)).padding(6.dp),
-                        ) {
-                            Histogram(a, Modifier.width(120.dp).height(34.dp))
-                            Text(
-                                if (a == null) "no frames" else "clip %.1f%%  sharp %.0f".format(a.clipHigh * 100, a.sharpness),
-                                color = if (a != null && a.clipHigh > 0.02f) AstraColors.Amber else AstraColors.Dim,
-                                style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace,
-                            )
-                        }
-                        val status = (if (es.saving) "Saving... " else "") +
-                            (es.error ?: es.message ?: es.lastSaved?.let { "Saved: $it" } ?: "")
-                        if (status.isNotBlank()) {
-                            Text(
-                                status,
-                                Modifier.align(Alignment.BottomEnd).fillMaxWidth(0.5f).padding(8.dp)
+                    // ---- bottom overlays: different content per mode, but the preview never resizes
+                    when (mode) {
+                        Mode.SHOOT -> {
+                            Column(
+                                Modifier.align(Alignment.BottomStart).padding(8.dp)
                                     .clip(RoundedCornerShape(6.dp)).background(Color(0x77000000)).padding(6.dp),
-                                color = if (es.error != null) AstraColors.Amber else AstraColors.Ink,
-                                style = MaterialTheme.typography.labelSmall, maxLines = 4, overflow = TextOverflow.Ellipsis,
-                            )
+                            ) {
+                                Histogram(a, Modifier.width(120.dp).height(34.dp))
+                                Text(
+                                    if (a == null) "no frames" else "clip %.1f%%  sharp %.0f".format(a.clipHigh * 100, a.sharpness),
+                                    color = if (a != null && a.clipHigh > 0.02f) AstraColors.Amber else AstraColors.Dim,
+                                    style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace,
+                                )
+                            }
+                            val status = (if (es.saving) "Saving... " else "") +
+                                (es.error ?: es.message ?: es.lastSaved?.let { "Saved: $it" } ?: "")
+                            if (status.isNotBlank()) {
+                                Text(
+                                    status,
+                                    Modifier.align(Alignment.BottomEnd).fillMaxWidth(0.5f).padding(8.dp)
+                                        .clip(RoundedCornerShape(6.dp)).background(Color(0x77000000)).padding(6.dp),
+                                    color = if (es.error != null) AstraColors.Amber else AstraColors.Ink,
+                                    style = MaterialTheme.typography.labelSmall, maxLines = 4, overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
-                    }
-                    Mode.FOCUS -> FocusOverlay(focus, s.zoom, vm, Modifier.align(Alignment.BottomCenter))
-                    Mode.CHECK -> CheckOverlay(
-                        vm, check, busy = check.running || es.capturing, ready = es.ready,
-                        current = "${fmtShutter(s.exposureNs)}  ISO ${s.iso}", modifier = Modifier.align(Alignment.BottomCenter),
-                    )
-                }
-                if (!es.ready) {
-                    Column(
-                        Modifier.align(Alignment.Center).padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Text(
-                            es.error ?: es.message ?: "Starting camera",
-                            color = if (es.error != null) AstraColors.Amber else AstraColors.Dim,
-                            textAlign = TextAlign.Center,
+                        Mode.FOCUS -> FocusOverlay(focus, s.zoom, vm, Modifier.align(Alignment.BottomCenter))
+                        Mode.CHECK -> CheckOverlay(
+                            vm, check, busy = check.running || es.capturing, ready = es.ready,
+                            current = "${fmtShutter(s.exposureNs)}  ISO ${s.iso}", modifier = Modifier.align(Alignment.BottomCenter),
                         )
-                        if (es.error != null) OutlinedButton(onClick = { engine.restart() }) { Text("Restart camera") }
+                    }
+                    if (!es.ready) {
+                        Column(
+                            Modifier.align(Alignment.Center).padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                es.error ?: es.message ?: "Starting camera",
+                                color = if (es.error != null) AstraColors.Amber else AstraColors.Dim,
+                                textAlign = TextAlign.Center,
+                            )
+                            if (es.error != null) OutlinedButton(onClick = { engine.restart() }) { Text("Restart camera") }
+                        }
                     }
                 }
             }
+
+            FeatureNavigationBar(
+                onGallery = { onNavigate(Screen.GALLERY) },
+                actions = listOf(
+                    FeatureAction("Camera controls") { showControls = true },
+                    FeatureAction("Astro capture") { onNavigate(Screen.ASTRO) },
+                    FeatureAction("Observatory") { onNavigate(Screen.OBSERVATORY) },
+                    FeatureAction("Sessions") { onNavigate(Screen.SESSIONS) },
+                    FeatureAction("Stacking") { onNavigate(Screen.STACKING) },
+                    FeatureAction("Startrail") { onNavigate(Screen.STARTRAIL) },
+                    FeatureAction("Timelapse") { onNavigate(Screen.TIMELAPSE) },
+                    FeatureAction("Hardware profile") { onNavigate(Screen.HARDWARE) },
+                    FeatureAction("Grid", showGrid) { showGrid = !showGrid },
+                    FeatureAction("Peak", showPeaking) { showPeaking = !showPeaking },
+                    FeatureAction("Stars", showStars) { showStars = !showStars; vm.setStarOverlay(showStars) },
+                    FeatureAction("Level", showLevel) { showLevel = !showLevel },
+                    FeatureAction(if (locked) "Locked" else "Lock", locked) { vm.toggleLock() },
+                ),
+            )
         }
 
         // ============================================================ fixed-height control panel
@@ -619,17 +607,6 @@ private fun StepButton(label: String, enabled: Boolean, onStep: () -> Unit) {
     ) {
         Text(label, style = MaterialTheme.typography.titleLarge, color = AstraColors.Ink)
     }
-}
-
-@Composable
-private fun OverlayToggle(label: String, on: Boolean, onColor: Color = AstraColors.Ink, onClick: () -> Unit) {
-    Text(
-        label,
-        Modifier.clip(RoundedCornerShape(6.dp)).background(Color(0x88000000))
-            .clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 4.dp),
-        color = if (on) onColor else AstraColors.Dim,
-        style = MaterialTheme.typography.labelMedium,
-    )
 }
 
 @Composable
