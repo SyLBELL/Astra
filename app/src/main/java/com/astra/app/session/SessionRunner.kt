@@ -400,8 +400,8 @@ class SessionRunner(private val app: Context, private val sessionId: Long) {
     private suspend fun runTimelapse(t0: TaskEntity): TaskEntity {
         var t = t0
         val p = AstraJson.decodeFromString<TimelapseParams>(t.paramsJson)
-        val lat = if (!meta.lat.isNaN()) meta.lat else AstraPrefs.lat
-        val lon = if (!meta.lon.isNaN()) meta.lon else AstraPrefs.lon
+        val lat = meta.lat ?: AstraPrefs.lat
+        val lon = meta.lon ?: AstraPrefs.lon
         val haveLoc = !lat.isNaN() && !lon.isNaN()
         val ctl = if (p.adaptive) ExposureController(p.expMinNs, p.expMaxNs, p.isoMin, p.isoMax, p.evComp.toDouble(), p.maxStepEv.toDouble()) else null
         val wb = SceneModel.WbSelector()
@@ -464,8 +464,8 @@ class SessionRunner(private val app: Context, private val sessionId: Long) {
     private suspend fun runMonitor(t0: TaskEntity): TaskEntity {
         val t = t0
         val p = AstraJson.decodeFromString<MonitorParams>(t.paramsJson)
-        val lat = if (!meta.lat.isNaN()) meta.lat else AstraPrefs.lat
-        val lon = if (!meta.lon.isNaN()) meta.lon else AstraPrefs.lon
+        val lat = meta.lat ?: AstraPrefs.lat
+        val lon = meta.lon ?: AstraPrefs.lon
         val range = eng().rawRange
         val rates = ArrayList<Float>()
         var n = 0

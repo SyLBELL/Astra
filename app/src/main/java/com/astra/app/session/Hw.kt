@@ -53,7 +53,7 @@ object Hw {
 
     fun meta(ctx: Context, hw: HwInfo, target: String, preset: String, autoProcess: Boolean, rotation: Int): SessionMeta =
         SessionMeta(hw.cameraId, hw.rawW, hw.rawH, listOf(hw.geom[2], hw.geom[3], hw.geom[4], hw.geom[5]), hw.geom[6], hw.geom[7],
-            AstraPrefs.lat, AstraPrefs.lon, target, autoProcess, "", preset, rotation)
+            AstraPrefs.lat.takeIf { it.isFinite() }, AstraPrefs.lon.takeIf { it.isFinite() }, target, autoProcess, "", preset, rotation)
 }
 
 object Orientation {

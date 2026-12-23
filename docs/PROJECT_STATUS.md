@@ -14,8 +14,8 @@
 | Camera | Manual shutter, ISO, focus, preview, RAW/JPEG and focus assistant | Build verified; independent controls need further work |
 | Capture | Interval, scheduling, calibration and resource checks | Build verified; device testing pending |
 | Stacking | Average, median, sigma, weighted and maximum methods | Build verified; synthetic regression tests available |
-| Startrail | Maximum, comet, circular and foreground finishing | Build verified; device testing pending |
-| Timelapse | Manual and adaptive capture, MediaCodec/MediaMuxer | Build verified; device testing pending |
+| Startrail | Maximum, comet, circular and foreground finishing | 60-frame daylight capture and automatic JPEG processing verified on Infinix; night-sky quality pending |
+| Timelapse | Manual and adaptive capture, MediaCodec/MediaMuxer | 65-frame daylight partial capture and H.264 rendering verified on Infinix; complete uninterrupted run pending |
 | Observatory | Sun/Moon calculations, weather and planning | Build verified; numerical and live checks remain important |
 | Sessions | Foreground service, Room state, pause and resume | Build verified; interruption recovery needs device testing |
 
@@ -25,7 +25,7 @@ The previously tested Infinix X6873 exposed cameras 0 and 1, with 4000 × 3000 R
 
 ## Open work
 
-- Validate integrated capture, processing and recovery on the reference device.
+- Validate integrated capture, processing and recovery on the reference device. Investigate camera ownership while a session runs and stale session status. See the [device test](handoffs/2026-12-23-codex-daylight-timelapse-startrail.md).
 - Verify actual white balance and AE lock behavior and exposure compensation under controlled lighting. Validate optical infinity focus on stars. Manual focus lock is enforced in the app.
 - Measure full-resolution stacking memory and tune thread limits on the device.
 - Real DNG decoding and single-frame processing passed on three Infinix captures. Night-sky sequences and preset quality comparisons remain pending. See [the RAW diagnostic handoff](handoffs/2026-12-23-codex-real-raw-validation.md).
