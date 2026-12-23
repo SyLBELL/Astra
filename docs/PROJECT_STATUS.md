@@ -28,7 +28,7 @@ The previously tested Infinix X6873 exposed cameras 0 and 1, with 4000 × 3000 R
 - Validate integrated capture, processing and recovery on the reference device.
 - Verify actual white balance and AE lock behavior and exposure compensation under controlled lighting. Validate optical infinity focus on stars. Manual focus lock is enforced in the app.
 - Measure full-resolution stacking memory and tune thread limits on the device.
-- Validate presets using real RAW frames and compare output quality.
+- Real DNG decoding and single-frame processing passed on three Infinix captures. Night-sky sequences and preset quality comparisons remain pending. See [the RAW diagnostic handoff](handoffs/2026-12-23-codex-real-raw-validation.md).
 - Assess the need for OpenCV, LibRaw and GPU acceleration. Current processing uses custom C++ routines and does not include those libraries.
 
 Update this file with reproducible evidence and distinguish build success from functional and hardware verification.
