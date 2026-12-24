@@ -556,6 +556,8 @@ class CameraEngine(private val context: Context, val cameraId: String) {
 
     // ---------------------------------------------------------------- requests
 
+    fun updateFocus(diopters: Float) = update(settings.copy(focusDiopters = diopters.coerceIn(0f, limits.minFocusDiopters)))
+
     fun update(newSettings: ManualSettings) {
         val old = settings
         settings = newSettings
@@ -722,6 +724,15 @@ class CameraEngine(private val context: Context, val cameraId: String) {
         if (ex != null) {
             try { ex.execute(work) } catch (e: Exception) { work.run() }
         } else work.run()
+    }
+
+    fun cancelSessionCapture() {
+        handler?.post {
+            if (job != null) {
+                runCatching { session?.abortCaptures() }
+                abortCapture("Canceled by user")
+            }
+        }
     }
 
     private fun abortCapture(msg: String) {

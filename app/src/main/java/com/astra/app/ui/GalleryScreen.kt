@@ -91,8 +91,8 @@ fun GalleryScreen(onBack: () -> Unit, onStacking: () -> Unit) {
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("Camera") }
-            Text("Gallery", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            if (!LocalFeatureSheet.current) TextButton(onClick = onBack) { Text("Camera") }
+            Text("Photos & reports", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f).padding(start = 8.dp))
             TextButton(onClick = onStacking) { Text("Stacking") }
             TextButton(onClick = { reload() }) { Text("Refresh") }
         }
@@ -117,7 +117,9 @@ fun GalleryScreen(onBack: () -> Unit, onStacking: () -> Unit) {
                                     Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(AstraColors.Panel)
                                         .clickable { photoFolder = path }.padding(14.dp),
                                 ) {
-                                    Text(path.removePrefix("Download/ASTRA/").trimEnd('/').ifBlank { "ASTRA" }, style = MaterialTheme.typography.titleSmall)
+                                    val folder = path.trimEnd('/').substringAfterLast('/').ifBlank { "ASTRA" }
+                                    Text(folder, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                    Text(path.trimEnd('/').substringBeforeLast('/', "ASTRA").substringAfterLast('/'), color = AstraColors.Dim, style = MaterialTheme.typography.labelSmall)
                                     Text("${files.size} photos · ${files.sumOf { it.size }.let(::fmtSize)}", color = AstraColors.Dim, style = MaterialTheme.typography.bodySmall)
                                 }
                             }

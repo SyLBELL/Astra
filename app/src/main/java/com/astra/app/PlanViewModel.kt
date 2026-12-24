@@ -63,6 +63,7 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
     private val db = AstraDb.get(app)
     val hw: HwInfo = Hw.get(app)
     val sessions = db.sessions().all().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    var captureFocus by mutableStateOf(AstraPrefs.infinityDiopters)
 
     // ------------------------------------------------------------------ astro capture draft
     var aPreset by mutableIntStateOf(0)
@@ -119,7 +120,7 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
         val start = System.currentTimeMillis() + aDelayMin * 60_000L
         val name = if (aPreset in Presets.ASTRO.indices) Presets.ASTRO[aPreset].name else "ASTRO CUSTOM"
         val tgt = Astro.TARGETS.getOrNull(aTarget)
-        val p = LightsParams(exp, iso, intervalMs(exp, aIntervalS), aFrames, if (aFormat == 0) "RAW" else "RAW_JPEG", AstraPrefs.infinityDiopters,
+        val p = LightsParams(exp, iso, intervalMs(exp, aIntervalS), aFrames, if (aFormat == 0) "RAW" else "RAW_JPEG", captureFocus,
             if (aBracket) listOf(-1f, 0f, 1f) else emptyList(), stack = aStack, expMinNs = hw.expMinNs, expMaxNs = hw.expMaxNs)
         val tasks = ArrayList<PlannedTask>()
         tasks += PlannedTask("LIGHTS", name + (tgt?.let { " - ${it.name}" } ?: ""), start, 0, AstraJson.encodeToString(p))
@@ -180,7 +181,7 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
         val start = System.currentTimeMillis() + tDelayMin * 60_000L
         val name = if (tPreset in Presets.STARTRAIL.indices) Presets.STARTRAIL[tPreset].name else "STARTRAIL CUSTOM"
         val untilEnd = tAdaptive && tFrames == 0
-        val p = LightsParams(exp, iso, intervalMs(exp, tIntervalS), if (untilEnd) 0 else tFrames, if (tFormat == 0) "RAW" else "RAW_JPEG", AstraPrefs.infinityDiopters,
+        val p = LightsParams(exp, iso, intervalMs(exp, tIntervalS), if (untilEnd) 0 else tFrames, if (tFormat == 0) "RAW" else "RAW_JPEG", captureFocus,
             adaptive = tAdaptive, isoMin = hw.isoMin, isoMax = tIsoMax.coerceIn(hw.isoMin, hw.isoMax),
             expMinNs = max(hw.expMinNs, exp / 2), expMaxNs = min(hw.expMaxNs, exp * 2), analyzeEvery = 3, stack = 4)
         val end = if (untilEnd) start + tDurationMin * 60_000L else 0L
@@ -253,14 +254,13 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
         val (s, e) = lapseWindow()
         val adaptive = lMode != 0
         val preset = arrayOf("MANUAL", "SUNSET_NIGHT", "NIGHT_SUNRISE", "CUSTOM")[lMode]
-        val nightish = lMode == 2 || lMode == 3
         val p = TimelapseParams(
             adaptive = adaptive, preset = preset, exposureNs = lExp.coerceIn(hw.expMinNs, hw.expMaxNs), iso = lIso.coerceIn(hw.isoMin, hw.isoMax),
-            focusDiopters = AstraPrefs.infinityDiopters, awbMode = if (lAwb == 1) 1 else 5, awbAdaptive = lAwb == 2,
+            focusDiopters = captureFocus, awbMode = if (lAwb == 1) 1 else 5, awbAdaptive = lAwb == 2,
             intervalMs = lIntervalS * 1000L, fps = fpsValue, videoWidth = widthValue, codec = if (lHevc) "HEVC" else "H264",
             expMinNs = hw.expMinNs, expMaxNs = min(lExpMax, hw.expMaxNs), isoMin = lIsoMin.coerceAtLeast(hw.isoMin), isoMax = lIsoMax.coerceAtMost(hw.isoMax),
             evComp = lEvTenths / 3f, maxStepEv = lMaxStepThirds / 3f, keepRaw = lKeepRaw, deflicker = lDeflicker,
-        ).let { if (nightish && lMode == 3 && it.exposureNs < 1_000_000_000L) it.copy(exposureNs = 4_000_000_000L, iso = 1600.coerceIn(hw.isoMin, hw.isoMax)) else it }
+        )
         val name = when (lMode) { 1 -> "Sunset to night"; 2 -> "Night to sunrise"; 3 -> "Astro timelapse"; else -> "Timelapse" }
         val meta = Hw.meta(ctx, hw, "", preset, lAuto, Orientation.sample(ctx))
         return SessionFactory.create(ctx, name, "TIMELAPSE", meta, listOf(PlannedTask("TIMELAPSE", name, s, e, AstraJson.encodeToString(p))))

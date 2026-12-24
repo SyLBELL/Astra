@@ -23,6 +23,9 @@ Ambil setelah Infinix tersedia. Gunakan orientasi potret, hindari informasi loka
 | 17 | 17-about.png | About | Logo horizontal |
 | 18 | 18-session-overlay.png | Camera | Progres shutter dan jeda saat sesi berjalan, setelah pengguna mengizinkan capture |
 | 19 | 19-gallery-folders.png | Gallery | Folder sesi dan tombol Stacking |
+| 20 | 20-camera-sheet.png | Camera | Panel Long Expos terbuka di atas preview |
+| 21 | 21-session-controls.png | Camera | ISO dan shutter terkunci, fokus tersedia, tombol Abort terlihat saat capture yang diizinkan |
+| 22 | 22-observatory-time.png | Observatory | Garis waktu ponsel, label jam, dan warna siang/senja/malam |
 
 Simpan gambar yang sudah diperiksa di docs/user-guide/images/. Tambahkan gambar ke halaman terkait setelah pengambilan. Jika layar panjang, ambil beberapa bagian dengan akhiran -a, -b. Lewati layar yang memerlukan data yang belum tersedia dan catat alasannya.
 

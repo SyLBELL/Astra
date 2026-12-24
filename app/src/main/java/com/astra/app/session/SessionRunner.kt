@@ -64,6 +64,8 @@ data class RunnerUi(
 /** UI-facing state of the session that is running in the foreground service. */
 object SessionHub {
     val ui = MutableStateFlow(RunnerUi())
+    val sessionEngine = MutableStateFlow<CameraEngine?>(null)
+    @Volatile var previewEngine: CameraEngine? = null
     @Volatile var runner: SessionRunner? = null
     @Volatile var alert: ((String, String) -> Unit)? = null
     val running: Boolean get() = runner != null
@@ -80,6 +82,8 @@ class SessionRunner(private val app: Context, private val sessionId: Long) {
     private var engine: CameraEngine? = null
     private val previewLock = Any()
     private var previewTexture: SurfaceTexture? = null
+    @Volatile private var focusOverride: Float? = null
+    @Volatile private var focusEditable = false
     @Volatile var pauseReq = false
     @Volatile var cancelReq = false
     private var guardPaused = false
@@ -92,6 +96,17 @@ class SessionRunner(private val app: Context, private val sessionId: Long) {
     private var lastBeat = 0L
 
     private fun eng(): CameraEngine = engine ?: throw StopSession("camera not running", "FAILED")
+
+    fun setFocus(diopters: Float) {
+        if (!focusEditable) return
+        focusOverride = diopters
+        synchronized(previewLock) { engine?.updateFocus(diopters) }
+    }
+
+    fun requestCancel() {
+        cancelReq = true
+        synchronized(previewLock) { engine?.cancelSessionCapture() }
+    }
 
     fun attachPreview(texture: SurfaceTexture) = synchronized(previewLock) {
         previewTexture = texture
@@ -190,6 +205,7 @@ class SessionRunner(private val app: Context, private val sessionId: Long) {
             }
             synchronized(previewLock) {
                 engine = e
+                SessionHub.sessionEngine.value = e
                 e.startHeadless()
                 previewTexture?.let(e::attachPreview)
             }
@@ -199,6 +215,7 @@ class SessionRunner(private val app: Context, private val sessionId: Long) {
             var startDelayPending = tasks.none { it.framesDone > 0 }
             for ((i, t0) in tasks.withIndex()) {
                 var t = t0
+                focusEditable = t.kind == "LIGHTS" || t.kind == "TIMELAPSE"
                 ui { it.copy(taskIndex = i + 1, taskTitle = t.title, framesDone = t.framesDone, framesPlanned = t.framesPlanned, taskEndAtMs = t.endMs) }
                 if (SessionRecovery.shouldSkipTaskOnResume(t.enabled, t.state, t.kind, t.endMs, now())) {
                     if (t.enabled && t.state != "DONE" && t.state != "SKIPPED") {
@@ -246,6 +263,7 @@ class SessionRunner(private val app: Context, private val sessionId: Long) {
                 synchronized(previewLock) {
                     runCatching { engine?.stop() }
                     engine = null
+                    SessionHub.sessionEngine.value = null
                     previewTexture = null
                 }
                 runCatching { wake?.release() }
@@ -274,10 +292,11 @@ class SessionRunner(private val app: Context, private val sessionId: Long) {
             if (jpeg && !e.state.value.jpegSupported) throw StopSession("JPEG capture is unavailable with this camera configuration", "FAILED")
             val wantJpeg = jpeg
             try {
-                e.update(st)
+                val effective = if (focusEditable) st.copy(focusDiopters = focusOverride ?: st.focusDiopters) else st
+                e.update(effective)
                 val startedAt = now()
-                ui { it.copy(captureStartAtMs = startedAt, captureEndAtMs = startedAt + (st.exposureNs / 1_000_000L).coerceAtLeast(1L), status = label) }
-                val f = e.captureSession(st, raw, wantJpeg, if (save) session?.folder else null, base, analyzeRaw, luma, label)
+                ui { it.copy(captureStartAtMs = startedAt, captureEndAtMs = startedAt + (effective.exposureNs / 1_000_000L).coerceAtLeast(1L), status = label, exposureNs = effective.exposureNs, iso = effective.iso) }
+                val f = e.captureSession(effective, raw, wantJpeg, if (save) session?.folder else null, base, analyzeRaw, luma, label)
                 ui { it.copy(captureStartAtMs = 0, captureEndAtMs = 0) }
                 consecutiveErrors = 0
                 return f
@@ -286,6 +305,7 @@ class SessionRunner(private val app: Context, private val sessionId: Long) {
             } catch (ex: StopSession) {
                 throw ex
             } catch (ex: Exception) {
+                if (cancelReq) throw StopSession("Canceled by user", "CANCELED")
                 consecutiveErrors++
                 ui { it.copy(captureStartAtMs = 0, captureEndAtMs = 0) }
                 log("Capture error ($consecutiveErrors): ${ex.message}")

@@ -1,5 +1,9 @@
 # Project status
 
+## Camera interface refresh
+
+The camera now keeps feature settings in scrollable translucent panels. Planned exposure values appear in the camera controls, manual focus can be adjusted during supported capture tasks, and the session overlay offers an abort control and a minute estimate. Observatory plots local time and distinguishes daylight, twilight and astronomical night. Gallery uses the camera safe area. Device checks for layout, blur, focus and session interruption remain pending. See [the handoff](handoffs/2026-12-24-codex-glass-camera.md).
+
 ## Evidence
 
 - Integration commit 474607c compiled locally with Kotlin, JNI and C++ for the configured Android ABIs.

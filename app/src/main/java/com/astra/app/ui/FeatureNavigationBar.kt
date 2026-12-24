@@ -34,7 +34,7 @@ internal data class FeatureAction(
 @Composable
 internal fun FeatureNavigationBar(actions: List<FeatureAction>) {
     Row(
-        Modifier.fillMaxWidth().height(54.dp).background(Color(0xFF101117)),
+        Modifier.fillMaxWidth().height(54.dp).background(Color(0xE51C1F2A)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
@@ -50,12 +50,12 @@ internal fun FeatureNavigationBar(actions: List<FeatureAction>) {
 
 @Composable
 internal fun FeatureButton(action: FeatureAction, modifier: Modifier = Modifier, compact: Boolean = false) {
-    val shape = RoundedCornerShape(8.dp)
+    val shape = RoundedCornerShape(16.dp)
     val highlighted = action.checked == true
     Box(
         modifier.height(if (compact) 44.dp else 46.dp).clip(shape)
-            .background(if (highlighted) Color(0xFF252932) else Color(0xFF171922))
-            .border(1.dp, if (highlighted) AstraColors.Amber else Color(0xFF383B49), shape)
+            .background(if (highlighted) Color(0xCC454654) else Color(0xAA303440))
+            .border(1.dp, if (highlighted) AstraColors.Amber else Color(0x557D8395), shape)
             .semantics {
                 if (action.checked != null) stateDescription = if (action.checked) "On" else "Off"
             }

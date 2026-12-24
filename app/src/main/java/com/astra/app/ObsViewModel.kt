@@ -121,7 +121,7 @@ class ObsViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Takes one RAW test frame and derives the sky brightness rate (needs the camera to be free). */
-    fun measureSky() {
+    fun measureSky(e: CameraEngine) {
         if (SessionHub.running) { message = "A capture session is using the camera."; return }
         viewModelScope.launch {
             busy = true
@@ -129,14 +129,11 @@ class ObsViewModel(app: Application) : AndroidViewModel(app) {
             val log = ExperimentLog.begin(ctx, "sky_measure")
             try {
                 val hw = Hw.get(ctx)
-                val e = CameraEngine(ctx, hw.cameraId)
-                e.startHeadless()
                 if (!e.awaitReady(15_000)) { skyLines = listOf("Camera not available: ${e.state.value.error ?: "timeout"}"); log.finish("camera unavailable"); busy = false; return@launch }
                 delay(1500)
                 val st = ManualSettings(4_000_000_000L.coerceIn(hw.expMinNs, hw.expMaxNs), 800.coerceIn(hw.isoMin, hw.isoMax), AstraPrefs.infinityDiopters, 1, 1f)
                 val rep = e.captureAnalyzed(st, false, "Sky measurement")
                 val range = e.rawRange
-                e.stop()
                 val rate = SkyQuality.rate(rep.stats.bgDn, range, st.exposureNs, st.iso)
                 AstraPrefs.skyRate = rate; AstraPrefs.skyStars = rep.stats.starCount; AstraPrefs.skyMeasuredMs = System.currentTimeMillis()
                 skyLines = listOf(

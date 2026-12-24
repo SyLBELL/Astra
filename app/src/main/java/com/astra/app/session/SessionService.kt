@@ -41,7 +41,7 @@ class SessionService : Service() {
             is ServiceRecoveryDecision.StartSession -> start(decision.sessionId)
             ServiceRecoveryDecision.ForwardPause -> SessionHub.runner?.pauseReq = true
             ServiceRecoveryDecision.ForwardResume -> SessionHub.runner?.pauseReq = false
-            ServiceRecoveryDecision.ForwardCancel -> SessionHub.runner?.cancelReq = true
+            ServiceRecoveryDecision.ForwardCancel -> SessionHub.runner?.requestCancel()
             ServiceRecoveryDecision.StopSelf -> if (job == null) stopSelf()
         }
         return START_STICKY
@@ -63,6 +63,7 @@ class SessionService : Service() {
             return
         }
         SessionHub.alert = { title, text -> alert(title, text) }
+        SessionHub.previewEngine?.stop()
         // Publish ownership before switching the UI back to Camera. This prevents the preview
         // engine and the foreground session engine from racing to open Camera2.
         SessionHub.ui.value = RunnerUi(sessionId = id, serviceActive = true, state = "RUNNING", status = "Starting camera…")

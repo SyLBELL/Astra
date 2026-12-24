@@ -55,6 +55,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.nativeCanvas
@@ -82,6 +83,7 @@ import com.astra.app.camera.Analysis
 import com.astra.app.camera.CaptureFormat
 import com.astra.app.camera.Stops
 import com.astra.app.session.SessionHub
+import com.astra.app.session.SessionService
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -124,7 +126,8 @@ fun CameraScreen(
     val engine = vm.engine
     val lim = engine.limits
     val es by engine.state.collectAsStateWithLifecycle()
-    val analysisState by engine.analysis.collectAsStateWithLifecycle()
+    val sessionEngine by SessionHub.sessionEngine.collectAsStateWithLifecycle()
+    val analysisState by (sessionEngine?.analysis ?: engine.analysis).collectAsStateWithLifecycle()
     val s by vm.settings.collectAsStateWithLifecycle()
     val mode by vm.mode.collectAsStateWithLifecycle()
     val locked by vm.locked.collectAsStateWithLifecycle()
@@ -140,8 +143,10 @@ fun CameraScreen(
     var showPeaking by remember { mutableStateOf(true) }
     var showLevel by remember { mutableStateOf(true) }
     var showStars by remember { mutableStateOf(false) }
-    var showControls by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(Param.SHUTTER) }
+    LaunchedEffect(sessionEngine, showStars, mode) {
+        sessionEngine?.setStarDetection(showStars || mode == Mode.FOCUS)
+    }
     val roll = rememberRoll()
     val textPaint = remember {
         android.graphics.Paint().apply { isAntiAlias = true; color = 0xFFD9D4CF.toInt() }
@@ -197,13 +202,20 @@ fun CameraScreen(
     LaunchedEffect(mode) {
         if (mode == Mode.FOCUS && lim.minFocusDiopters > 0f) selected = Param.FOCUS
     }
-    if (showControls) CameraControlsDialog(vm, s) { showControls = false }
+    val exposureFixed = captureMode != null || sessionActive
+    LaunchedEffect(captureMode, sessionActive) {
+        if (exposureFixed && lim.manualFocus) selected = Param.FOCUS
+    }
+    fun changeFocus(change: (com.astra.app.camera.ManualSettings) -> com.astra.app.camera.ManualSettings) {
+        vm.update(force = exposureFixed) { change(if (exposureFixed) it.copy(focusLocked = false) else it) }
+        if (sessionActive) SessionHub.runner?.setFocus(vm.settings.value.focusDiopters)
+    }
     val (pvExp, pvIso) = engine.previewParams(s)
     val sIdx = Stops.nearestIdx(shutterStops, s.exposureNs)
     val iIdx = Stops.nearestIdxI(isoStops, s.iso)
     val focusT = if (lim.minFocusDiopters > 0f) sqrt(s.focusDiopters / lim.minFocusDiopters).coerceIn(0f, 1f) else 0f
 
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF242936), Color(0xFF10121A))))) {
         Column(Modifier.weight(1f).fillMaxWidth().background(Color.Black)) {
             // ============================================================ preview (constant size in every mode)
             Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black), contentAlignment = Alignment.BottomCenter) {
@@ -323,7 +335,8 @@ fun CameraScreen(
                     // Exposure readout stays over the preview.
                     Column(Modifier.align(Alignment.TopStart).padding(8.dp)) {
                         Text(
-                            (if (s.autoExposure) "Auto exposure" else "${fmtShutter(s.exposureNs)}  ISO ${s.iso}") + "  f/${lim.aperture ?: "?"}",
+                            (if (sessionActive && session.exposureNs > 0) "${fmtShutter(session.exposureNs)}  ISO ${session.iso}"
+                            else if (s.autoExposure) "Auto exposure" else "${fmtShutter(s.exposureNs)}  ISO ${s.iso}") + "  f/${lim.aperture ?: "?"}",
                             fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall,
                         )
                         if (!s.autoExposure && pvExp < s.exposureNs) {
@@ -372,7 +385,10 @@ fun CameraScreen(
                                 )
                             }
                         }
-                        Mode.FOCUS -> FocusOverlay(focus, s.zoom, vm, Modifier.align(Alignment.BottomCenter))
+                        Mode.FOCUS -> FocusOverlay(focus, s.zoom, vm, Modifier.align(Alignment.BottomCenter), sessionActive) {
+                            changeFocus { it.copy(focusDiopters = 0f) }
+                            vm.resetPeak()
+                        }
                         Mode.CHECK -> CheckOverlay(
                             vm, check, busy = check.running || es.capturing, ready = es.ready,
                             current = "${fmtShutter(s.exposureNs)}  ISO ${s.iso}", modifier = Modifier.align(Alignment.BottomCenter),
@@ -403,16 +419,19 @@ fun CameraScreen(
                         val exposureProgress = if (session.captureEndAtMs > 0) 1f - exposureLeftMs.toFloat() / exposureTotalMs else 0f
                         val taskLeftMs = (session.taskEndAtMs - sessionNow).coerceAtLeast(0L)
                         Column(
-                            Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(max = 176.dp)
-                                .padding(horizontal = 8.dp, vertical = 6.dp).clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xDD101117)).verticalScroll(rememberScrollState()).padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(max = 145.dp)
+                                .padding(horizontal = 8.dp, vertical = 6.dp).glassPanel(16)
+                                .verticalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
-                            Text("${session.name} · ${session.taskIndex}/${session.taskCount} ${session.taskTitle}", color = AstraColors.Ink, style = MaterialTheme.typography.labelLarge, maxLines = 2)
-                            Text(
-                                if (session.framesPlanned > 0) "Frames ${session.framesDone}/${session.framesPlanned}" else "Frames ${session.framesDone}",
-                                color = AstraColors.Ink, style = MaterialTheme.typography.bodyMedium,
-                            )
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(session.name.ifBlank { "Starting session" }, Modifier.weight(1f), color = AstraColors.Ink, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                androidx.compose.material3.TextButton(onClick = { SessionService.send(view.context, SessionService.ACTION_CANCEL) }) {
+                                    Text("Abort session and stop", color = AstraColors.Red, style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                            Text(if (session.framesPlanned > 0) "Frames ${session.framesDone}/${session.framesPlanned}" else "Frames ${session.framesDone}",
+                                color = AstraColors.Ink, style = MaterialTheme.typography.labelMedium)
                             when {
                                 session.captureEndAtMs > 0 -> {
                                     Text("Shutter · ${(exposureLeftMs / 1000f).coerceAtLeast(0f).let { "%.1f s left".format(it) }}", color = AstraColors.Amber, style = MaterialTheme.typography.bodySmall)
@@ -428,7 +447,7 @@ fun CameraScreen(
                                 }
                                 else -> Text(session.status.ifBlank { "Preparing next frame…" }, color = AstraColors.Dim, style = MaterialTheme.typography.bodySmall, maxLines = 2)
                             }
-                            if (session.taskEndAtMs > 0) Text("Estimated task finish in ${((taskLeftMs + 999) / 1000)} s", color = AstraColors.Dim, style = MaterialTheme.typography.labelSmall)
+                            if (session.taskEndAtMs > 0) Text("Est. ${((taskLeftMs + 59_999) / 60_000)} min remaining", color = AstraColors.Dim, style = MaterialTheme.typography.labelSmall)
                             if (session.state == "PAUSED") Text("PAUSED · ${session.warning}", color = AstraColors.Amber, style = MaterialTheme.typography.labelSmall)
                         }
                     }
@@ -455,7 +474,7 @@ fun CameraScreen(
                     FeatureAction("Timelapse") { onNavigate(Screen.TIMELAPSE) },
                     FeatureAction("Sessions") { onNavigate(Screen.SESSIONS) },
                     FeatureAction("Observatory") { onNavigate(Screen.OBSERVATORY) },
-                    FeatureAction("Camera controls") { showControls = true },
+                    FeatureAction("Camera controls") { onNavigate(Screen.CONTROLS) },
                     FeatureAction("Hardware profiles") { onNavigate(Screen.HARDWARE) },
                     FeatureAction("About") { onNavigate(Screen.ABOUT) },
 
@@ -465,8 +484,8 @@ fun CameraScreen(
 
         // ============================================================ fixed-height control panel
         val values = mapOf(
-            Param.SHUTTER to fmtShutter(shutterStops[sIdx]),
-            Param.ISO to "${isoStops[iIdx]}",
+            Param.SHUTTER to fmtShutter(if (sessionActive && session.exposureNs > 0) session.exposureNs else s.exposureNs),
+            Param.ISO to "${if (sessionActive && session.iso > 0) session.iso else s.iso}",
             Param.FOCUS to (if (s.focusDiopters < 0.005f) "inf" else "%.0f cm".format(100f / s.focusDiopters)),
             Param.ZOOM to "%.1fx".format(s.zoom),
             Param.FORMAT to when (format) {
@@ -475,7 +494,7 @@ fun CameraScreen(
                 CaptureFormat.RAW_JPEG -> "R+J"
             },
         )
-        TileRow(params, selected, values, locked) { p ->
+        TileRow(params, selected, values, locked, exposureFixed) { p ->
             if (p == Param.FORMAT) vm.cycleFormat() else selected = p
         }
 
@@ -497,9 +516,9 @@ fun CameraScreen(
                     }
                 })
             Param.FOCUS -> SliderSpec(focusT, 0f..1f, 0,
-                { v -> vm.update { c -> c.copy(focusDiopters = lim.minFocusDiopters * v * v) } },
+                { v -> changeFocus { c -> c.copy(focusDiopters = lim.minFocusDiopters * v * v) } },
                 { d ->
-                    vm.update { c ->
+                    changeFocus { c ->
                         val t = (sqrt(c.focusDiopters / lim.minFocusDiopters) + d * 0.01f).coerceIn(0f, 1f)
                         c.copy(focusDiopters = lim.minFocusDiopters * t * t)
                     }
@@ -508,9 +527,10 @@ fun CameraScreen(
                 { v -> vm.update { c -> c.copy(zoom = v) } },
                 { d -> vm.update { c -> c.copy(zoom = (c.zoom + d * 0.5f).coerceIn(1f, lim.zoomMax)) } })
         }
-        val adjustmentEnabled = !locked &&
+        val adjustmentEnabled = (!locked || (exposureFixed && selected == Param.FOCUS)) &&
+            (!exposureFixed || (selected != Param.SHUTTER && selected != Param.ISO && selected != Param.FORMAT)) &&
             (!(selected == Param.SHUTTER || selected == Param.ISO || selected == Param.FORMAT) || (lim.manualSensor && !s.autoExposure)) &&
-            (selected != Param.FOCUS || !s.focusLocked)
+            (selected != Param.FOCUS || !s.focusLocked || exposureFixed)
         Box(Modifier.fillMaxWidth().height(44.dp), contentAlignment = Alignment.Center) {
             Row(
                 Modifier.fillMaxWidth(0.82f),
@@ -556,7 +576,7 @@ private fun ModeTabs(mode: Mode, modifier: Modifier, onSelect: (Mode) -> Unit, o
         Text(
             "Gallery",
             Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(Color(0xFF12141C))
-                .border(1.dp, Color(0xFF2A2C36), RoundedCornerShape(8.dp))
+                .border(1.dp, Color(0x557D8395), RoundedCornerShape(14.dp))
                 .clickable(onClick = onGallery).padding(vertical = 12.dp),
             textAlign = TextAlign.Center, color = AstraColors.Dim, style = MaterialTheme.typography.labelLarge,
         )
@@ -600,7 +620,7 @@ private fun ShutterButton(enabled: Boolean, capturing: Boolean, progress: Float,
 
 @Composable
 private fun TileRow(
-    params: List<Param>, selected: Param, values: Map<Param, String>, locked: Boolean, onTap: (Param) -> Unit,
+    params: List<Param>, selected: Param, values: Map<Param, String>, locked: Boolean, exposureFixed: Boolean, onTap: (Param) -> Unit,
 ) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
@@ -608,11 +628,12 @@ private fun TileRow(
     ) {
         params.forEach { p ->
             val on = p == selected
+            val disabled = (locked && p != Param.FORMAT && !(exposureFixed && p == Param.FOCUS)) || (exposureFixed && (p == Param.SHUTTER || p == Param.ISO || p == Param.FORMAT))
             Column(
-                Modifier.weight(1f).alpha(if (locked && p != Param.FORMAT) 0.55f else 1f)
-                    .clip(RoundedCornerShape(8.dp))
-                    .border(1.dp, if (on) AstraColors.Red else Color(0xFF2A2C36), RoundedCornerShape(8.dp))
-                    .clickable { onTap(p) }.padding(vertical = 4.dp),
+                Modifier.weight(1f).alpha(if (disabled) 0.45f else 1f)
+                    .clip(RoundedCornerShape(14.dp)).background(Color(0x66343A49))
+                    .border(1.dp, if (on) AstraColors.Red else Color(0x557D8395), RoundedCornerShape(14.dp))
+                    .clickable(enabled = !disabled) { onTap(p) }.padding(vertical = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(p.title, color = if (on) AstraColors.Red else AstraColors.Dim, style = MaterialTheme.typography.labelSmall)
@@ -623,7 +644,7 @@ private fun TileRow(
 }
 
 @Composable
-private fun FocusOverlay(f: FocusUi, zoom: Float, vm: CameraViewModel, modifier: Modifier) {
+private fun FocusOverlay(f: FocusUi, zoom: Float, vm: CameraViewModel, modifier: Modifier, sessionActive: Boolean, onInfinity: () -> Unit) {
     Column(
         modifier.fillMaxWidth().padding(8.dp).clip(RoundedCornerShape(10.dp))
             .background(Color(0xCC000000)).padding(8.dp),
@@ -649,8 +670,8 @@ private fun FocusOverlay(f: FocusUi, zoom: Float, vm: CameraViewModel, modifier:
             Sparkline(f.history, Modifier.width(100.dp).height(24.dp))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(onClick = { vm.autoFocusSweep() }, enabled = !f.sweeping, modifier = Modifier.weight(1f)) { Text("Auto sweep") }
-            OutlinedButton(onClick = { vm.setInfinity() }, enabled = !f.sweeping, modifier = Modifier.weight(1f)) { Text("Infinity") }
+            OutlinedButton(onClick = { vm.autoFocusSweep() }, enabled = !f.sweeping && !sessionActive, modifier = Modifier.weight(1f)) { Text("Auto sweep") }
+            OutlinedButton(onClick = onInfinity, enabled = !f.sweeping, modifier = Modifier.weight(1f)) { Text("Infinity") }
             OutlinedButton(onClick = { vm.resetPeak() }, modifier = Modifier.weight(1f)) { Text("Reset") }
         }
         if (f.sweeping) LinearProgressIndicator(Modifier.fillMaxWidth())

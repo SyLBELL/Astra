@@ -1,5 +1,9 @@
 # Panduan fitur ASTRA
 
+Pengaturan fitur dibuka sebagai panel di atas kamera. Gulir panel untuk melihat semua pilihan dan pilih Close untuk kembali. Setelah memilih Use settings, tekan shutter utama untuk memulai. Shutter dan ISO mengikuti pengaturan capture dan terkunci selama mode dipilih. Focus tetap dapat disesuaikan jika kamera mendukung fokus manual. Saat sesi berjalan, panel kecil menampilkan progres dan estimasi dalam menit. Abort session and stop menghentikan sesi sambil mempertahankan frame yang sudah disimpan.
+
+Grafik Observatory menampilkan garis hijau untuk waktu ponsel saat berada dalam rentang tanggal grafik. Latar biru menunjukkan siang, ungu menunjukkan senja, dan biru gelap menunjukkan malam astronomi. Label di bawah grafik menunjukkan waktu lokal.
+
 ## Camera
 
 Pilih Shoot. Ketuk Shutter, ISO, Focus, Zoom atau Format yang tersedia, lalu gunakan slider atau tombol minus dan plus. Ketuk Format untuk berganti pilihan yang didukung. Buka Camera controls dari bar fitur yang dapat digeser untuk pengaturan exposure dan white balance.
