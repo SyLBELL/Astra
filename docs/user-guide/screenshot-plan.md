@@ -11,7 +11,7 @@ Ambil setelah Infinix tersedia. Gunakan orientasi potret, hindari informasi loka
 | 05 | 05-focus.png | Focus | Bantuan fokus |
 | 06 | 06-check.png | Check | Tanpa menjalankan pengujian panjang |
 | 07 | 07-gallery.png | Gallery | Photos, folder Logs and reports dan isi kategori |
-| 08 | 08-long-expos.png | Long Expos | Preset dan pengaturan |
+| 08 | 08-long-expos.png | Long Expos | Preset dan pengaturan shutter singkat sesuai kemampuan kamera |
 | 09 | 09-observatory.png | Observatory | Night dan grafik |
 | 10 | 10-observatory-plan.png | Observatory | Target dan rencana malam |
 | 11 | 11-startrail.png | Startrail | Capture preset dan pengaturan |
@@ -28,6 +28,8 @@ Ambil setelah Infinix tersedia. Gunakan orientasi potret, hindari informasi loka
 | 22 | 22-observatory-time.png | Observatory | Garis waktu ponsel, label jam, dan warna siang/senja/malam |
 | 23 | 23-session-actions.png | Camera | Exit sessions sebelum capture dan tombol Abort session and stop saat sesi berjalan |
 | 24 | 24-permission-setup.png | Set up ASTRA | Status izin pada pembukaan pertama, tanpa mengubah izin perangkat hanya untuk screenshot |
+
+| 25 | 25-timelapse-milky-way.png | Timelapse | Preset Milky Way dan batas exposure |
 
 Simpan gambar yang sudah diperiksa di docs/user-guide/images/. Tambahkan gambar ke halaman terkait setelah pengambilan. Jika layar panjang, ambil beberapa bagian dengan akhiran -a, -b. Lewati layar yang memerlukan data yang belum tersedia dan catat alasannya.
 

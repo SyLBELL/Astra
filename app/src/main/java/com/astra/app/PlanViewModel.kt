@@ -22,6 +22,7 @@ import com.astra.app.data.TaskEntity
 import com.astra.app.session.CalibParams
 import com.astra.app.session.Hw
 import com.astra.app.session.HwInfo
+import com.astra.app.session.MilkyWayPreset
 import com.astra.app.session.LightsParams
 import com.astra.app.session.Orientation
 import com.astra.app.session.SessionFactory
@@ -192,7 +193,7 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ------------------------------------------------------------------ timelapse draft
-    var lMode by mutableIntStateOf(0)            // 0 manual, 1 sunset->night, 2 night->sunrise, 3 custom adaptive
+    var lMode by mutableIntStateOf(0)            // 0 manual, 1 sunset->night, 2 night->sunrise, 3 custom adaptive, 4 Milky Way
     var lExp by mutableLongStateOf(1_000_000_000L)
     var lIso by mutableIntStateOf(200)
     var lIntervalS by mutableIntStateOf(10)
@@ -214,11 +215,28 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
     val fpsValue get() = intArrayOf(24, 30, 60)[lFps]
     val widthValue get() = intArrayOf(1280, 1920, 3840)[lRes]
 
+    /** Conservative starting values for an untracked Milky Way sequence. */
+    fun applyMilkyWayPreset() {
+        lMode = 4
+        val shutters = Stops.shutterNs(hw.asLimits())
+        lExpMax = MilkyWayPreset.shutterLimit(shutters, hw.npfSec, hw.expMinNs)
+        lExp = lExpMax
+        val isoStops = Stops.iso(hw.asLimits())
+        lIsoMin = isoStops.firstOrNull { it >= 100 } ?: isoStops.first()
+        lIsoMax = isoStops.lastOrNull { it in lIsoMin..3200 } ?: lIsoMin
+        lIso = isoStops.filter { it in lIsoMin..lIsoMax }.minByOrNull { kotlin.math.abs(it - 1600) } ?: lIsoMin
+        lIntervalS = max(12, (lExpMax / 1_000_000_000L + 2).toInt())
+        lDurationMin = 60
+        lEvTenths = -1
+        lMaxStepThirds = 1
+        lAwb = 0
+    }
+
     /** (start, end) in ms for the chosen mode. */
     fun lapseWindow(): Pair<Long, Long> {
         val now = System.currentTimeMillis()
         val dur = lDurationMin * 60_000L
-        if (lMode == 0 || lMode == 3 || !AstraPrefs.hasLocation || !lStartRecommended) return now to now + dur
+        if (lMode !in 1..2 || !AstraPrefs.hasLocation || !lStartRecommended) return now to now + dur
         val n = Astro.nightInfo(now, AstraPrefs.lat, AstraPrefs.lon)
         return if (lMode == 1) {
             val s = n.sunset?.let { it - 30 * 60_000L } ?: now
@@ -253,7 +271,7 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun createLapse(): Long {
         val (s, e) = lapseWindow()
         val adaptive = lMode != 0
-        val preset = arrayOf("MANUAL", "SUNSET_NIGHT", "NIGHT_SUNRISE", "CUSTOM")[lMode]
+        val preset = arrayOf("MANUAL", "SUNSET_NIGHT", "NIGHT_SUNRISE", "CUSTOM", "MILKY_WAY")[lMode]
         val p = TimelapseParams(
             adaptive = adaptive, preset = preset, exposureNs = lExp.coerceIn(hw.expMinNs, hw.expMaxNs), iso = lIso.coerceIn(hw.isoMin, hw.isoMax),
             focusDiopters = captureFocus, awbMode = if (lAwb == 1) 1 else 5, awbAdaptive = lAwb == 2,
@@ -261,7 +279,7 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
             expMinNs = hw.expMinNs, expMaxNs = min(lExpMax, hw.expMaxNs), isoMin = lIsoMin.coerceAtLeast(hw.isoMin), isoMax = lIsoMax.coerceAtMost(hw.isoMax),
             evComp = lEvTenths / 3f, maxStepEv = lMaxStepThirds / 3f, keepRaw = lKeepRaw, deflicker = lDeflicker,
         )
-        val name = when (lMode) { 1 -> "Sunset to night"; 2 -> "Night to sunrise"; 3 -> "Astro timelapse"; else -> "Timelapse" }
+        val name = when (lMode) { 1 -> "Sunset to night"; 2 -> "Night to sunrise"; 3 -> "Astro timelapse"; 4 -> "Milky Way"; else -> "Timelapse" }
         val meta = Hw.meta(ctx, hw, "", preset, lAuto, Orientation.sample(ctx))
         return SessionFactory.create(ctx, name, "TIMELAPSE", meta, listOf(PlannedTask("TIMELAPSE", name, s, e, AstraJson.encodeToString(p))))
     }

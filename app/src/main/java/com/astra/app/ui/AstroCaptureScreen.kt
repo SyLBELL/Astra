@@ -16,7 +16,7 @@ import kotlin.math.max
 
 @Composable
 fun AstroCaptureScreen(vm: PlanViewModel, onBack: () -> Unit, onReady: () -> Unit) {
-    val stops = remember { Stops.shutterNs(vm.hw.asLimits()).filter { it >= 250_000_000L }.ifEmpty { Stops.shutterNs(vm.hw.asLimits()) } }
+    val stops = remember { Stops.shutterNs(vm.hw.asLimits()) }
     val isos = remember { Stops.iso(vm.hw.asLimits()) }
     val (info, warn) = vm.astroLines()
     val custom = Presets.ASTRO.size
@@ -27,7 +27,7 @@ fun AstroCaptureScreen(vm: PlanViewModel, onBack: () -> Unit, onReady: () -> Uni
             Text(Presets.ASTRO.getOrNull(vm.aPreset)?.note ?: "Your own settings", color = AstraColors.Dim, style = MaterialTheme.typography.bodySmall)
         }
         Section("Exposure") {
-            StepRow("Shutter", fmtSecs(vm.aExp), { vm.aExp = stepIn(stops, vm.aExp, -1); vm.aPreset = custom }, { vm.aExp = stepIn(stops, vm.aExp, 1); vm.aPreset = custom })
+            StepRow("Shutter", fmtSecs(vm.aExp), { vm.aExp = Stops.stepShutter(stops, vm.aExp, -1); vm.aPreset = custom }, { vm.aExp = Stops.stepShutter(stops, vm.aExp, 1); vm.aPreset = custom })
             StepRow("ISO", "${vm.aIso}", { vm.aIso = stepIn(isos, vm.aIso, -1); vm.aPreset = custom }, { vm.aIso = stepIn(isos, vm.aIso, 1); vm.aPreset = custom })
             StepRow("Interval", "${vm.aIntervalS} s", { vm.aIntervalS = max(1, vm.aIntervalS - 1); vm.aPreset = custom }, { vm.aIntervalS += 1; vm.aPreset = custom })
             StepRow("Frames", "${vm.aFrames}", { vm.aFrames = max(10, vm.aFrames - 10); vm.aPreset = custom }, { vm.aFrames = minOf(3000, vm.aFrames + 10); vm.aPreset = custom })
