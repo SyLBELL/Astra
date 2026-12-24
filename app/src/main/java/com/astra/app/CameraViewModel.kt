@@ -17,6 +17,7 @@ import com.astra.app.device.DeviceProfiles
 import com.astra.app.device.ExperimentLog
 import com.astra.app.device.RunLog
 import com.astra.app.device.readDeviceInfo
+import com.astra.app.session.SessionHub
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -84,6 +85,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     init {
         val mainId = DeviceProfiles.selectMainCamera(CapabilityProbe(app).probeAll())?.cameraId ?: "0"
         engine = CameraEngine(app, mainId)
+        SessionHub.previewEngine = engine
         val lim = engine.limits
         _settings = MutableStateFlow(
             ManualSettings(
@@ -412,5 +414,6 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         sweepJob?.cancel()
         checkJob?.cancel()
         engine.stop()
+        if (SessionHub.previewEngine === engine) SessionHub.previewEngine = null
     }
 }

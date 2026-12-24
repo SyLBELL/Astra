@@ -15,13 +15,12 @@ import com.astra.app.session.SessionHub
 import kotlin.math.max
 
 @Composable
-fun AstroCaptureScreen(vm: PlanViewModel, onBack: () -> Unit, onSession: () -> Unit) {
+fun AstroCaptureScreen(vm: PlanViewModel, onBack: () -> Unit, onReady: () -> Unit) {
     val stops = remember { Stops.shutterNs(vm.hw.asLimits()).filter { it >= 250_000_000L }.ifEmpty { Stops.shutterNs(vm.hw.asLimits()) } }
     val isos = remember { Stops.iso(vm.hw.asLimits()) }
-    val start = rememberStarter(onSession) { vm.createAstro() }
     val (info, warn) = vm.astroLines()
     val custom = Presets.ASTRO.size
-    ScreenFrame("Astro capture", onBack) {
+    ScreenFrame("Long Expos", onBack) {
         Section("Preset") {
             ChoiceRow(options = Presets.ASTRO.map { it.name.lowercase().split(' ').joinToString(" ") { w -> w.replaceFirstChar { c -> c.uppercase() } } } + "Custom",
                 selected = vm.aPreset, onSelect = { vm.applyAstroPreset(it) })
@@ -58,6 +57,6 @@ fun AstroCaptureScreen(vm: PlanViewModel, onBack: () -> Unit, onSession: () -> U
             Warn(warn)
         }
         if (SessionHub.running) Text("A session is already running. Stop it before starting another.", color = AstraColors.Amber)
-        Primary("Start capture session", enabled = !SessionHub.running, onClick = start)
+        Primary("Use Long Expos settings", enabled = !SessionHub.running, onClick = onReady)
     }
 }

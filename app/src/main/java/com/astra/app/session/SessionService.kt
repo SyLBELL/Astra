@@ -41,7 +41,7 @@ class SessionService : Service() {
             is ServiceRecoveryDecision.StartSession -> start(decision.sessionId)
             ServiceRecoveryDecision.ForwardPause -> SessionHub.runner?.pauseReq = true
             ServiceRecoveryDecision.ForwardResume -> SessionHub.runner?.pauseReq = false
-            ServiceRecoveryDecision.ForwardCancel -> SessionHub.runner?.cancelReq = true
+            ServiceRecoveryDecision.ForwardCancel -> SessionHub.runner?.requestCancel()
             ServiceRecoveryDecision.StopSelf -> if (job == null) stopSelf()
         }
         return START_STICKY
@@ -53,6 +53,8 @@ class SessionService : Service() {
             ServiceCompat.startForeground(this, NOTIF_ID, build("Starting session", "", 0), ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA)
         } catch (e: Exception) {
             AstraPrefs.activeSessionId = 0L
+            val pending = SessionHub.ui.value
+            if (pending.sessionId == id) SessionHub.ui.value = pending.copy(serviceActive = false, state = "PAUSED", status = "Could not start camera service")
             scope.launch {
                 val db = AstraDb.get(applicationContext)
                 db.sessions().get(id)?.let { db.sessions().update(it.copy(state = "PAUSED", message = "Could not start the camera service: ${e.message}. Open ASTRA and press Resume.")) }
@@ -61,6 +63,10 @@ class SessionService : Service() {
             return
         }
         SessionHub.alert = { title, text -> alert(title, text) }
+        SessionHub.previewEngine?.stop()
+        // Publish ownership before switching the UI back to Camera. This prevents the preview
+        // engine and the foreground session engine from racing to open Camera2.
+        SessionHub.ui.value = RunnerUi(sessionId = id, serviceActive = true, state = "RUNNING", status = "Starting camera…")
         val runner = SessionRunner(applicationContext, id)
         SessionHub.runner = runner
         notifier = scope.launch {
@@ -81,6 +87,11 @@ class SessionService : Service() {
             } catch (e: CancellationException) {
                 result = "PAUSED"
             } finally {
+                val last = SessionHub.ui.value
+                if (last.sessionId == id) SessionHub.ui.value = last.copy(
+                    serviceActive = false,
+                    state = if (last.state == "RUNNING") result else last.state,
+                )
                 SessionHub.runner = null
                 SessionHub.alert = null
                 notifier?.cancel()
@@ -139,8 +150,16 @@ class SessionService : Service() {
         private const val NOTIF_ALERT = 4103
 
         fun startSession(ctx: Context, sessionId: Long) {
+            val previous = SessionHub.ui.value
+            if (previous.serviceActive) return
+            SessionHub.ui.value = RunnerUi(sessionId = sessionId, serviceActive = true, state = "RUNNING", status = "Starting camera…")
             val i = Intent(ctx, SessionService::class.java).setAction(ACTION_START).putExtra(EXTRA_ID, sessionId)
-            ctx.startForegroundService(i)
+            try {
+                ctx.startForegroundService(i)
+            } catch (e: Exception) {
+                SessionHub.ui.value = previous
+                throw e
+            }
         }
         fun send(ctx: Context, action: String) {
             if (SessionHub.running) ctx.startService(Intent(ctx, SessionService::class.java).setAction(action))

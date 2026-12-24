@@ -17,6 +17,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
@@ -31,7 +36,7 @@ import com.astra.app.session.SessionHub
 import kotlinx.coroutines.launch
 
 @Composable
-fun ObservatoryScreen(vm: ObsViewModel, onBack: () -> Unit, onPlanned: (Long) -> Unit) {
+fun ObservatoryScreen(vm: ObsViewModel, camera: com.astra.app.camera.CameraEngine, onBack: () -> Unit, onPlanned: (Long) -> Unit) {
     val scope = rememberCoroutineScope()
     val gps = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { vm.useGps() }
     val info = vm.info
@@ -84,7 +89,7 @@ fun ObservatoryScreen(vm: ObsViewModel, onBack: () -> Unit, onPlanned: (Long) ->
         Section("Light pollution") {
             Text("Bortle class ${vm.bortle()} (${vm.bortleSource()})", style = MaterialTheme.typography.bodyMedium)
             StepRow("Set Bortle", if (vm.bortleOverride == 0) "auto" else "${vm.bortleOverride}", { vm.setBortle(vm.bortleOverride - 1) }, { vm.setBortle(vm.bortleOverride + 1) })
-            OutlinedButton(onClick = { vm.measureSky() }, enabled = !vm.busy && !SessionHub.running) { Text("Measure sky with the camera") }
+            OutlinedButton(onClick = { vm.measureSky(camera) }, enabled = !vm.busy && !SessionHub.running) { Text("Measure sky with the camera") }
             InfoLines(vm.skyLines, AstraColors.Dim)
         }
         if (rec != null) Section("Capture recommendation") {
@@ -112,8 +117,10 @@ fun ObservatoryScreen(vm: ObsViewModel, onBack: () -> Unit, onPlanned: (Long) ->
 @Composable
 private fun AltitudeChart(info: NightInfo, targetIdx: Int) {
     val lat = AstraPrefs.lat; val lon = AstraPrefs.lon
-    val from = (info.sunset ?: info.windowStartMs + 5 * 3600_000L) - 3600_000L
-    val to = (info.sunrise ?: info.windowEndMs - 5 * 3600_000L) + 3600_000L
+    val from = info.windowStartMs
+    val to = info.windowEndMs.coerceAtLeast(from + 1)
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(60_000) } }
     val series = remember(info, targetIdx, lat, lon, from, to) {
         val sun = Astro.altitudeSeries(0, 0.0, 0.0, lat, lon, from, to, 10)
         val moon = Astro.altitudeSeries(1, 0.0, 0.0, lat, lon, from, to, 10)
@@ -126,10 +133,17 @@ private fun AltitudeChart(info: NightInfo, targetIdx: Int) {
         val inset = 4.dp.toPx()
         fun y(a: Double) = (inset + (h - 2 * inset) * (90.0 - a) / 180.0).toFloat()
         fun x(t: Long) = (w * (t - from).toFloat() / (to - from).toFloat())
-        info.darkWindow?.let {
-            val left = x(it.startMs).coerceIn(0f, w)
-            val right = x(it.endMs).coerceIn(0f, w)
-            if (right > left) drawRect(Color(0x22FFFFFF), Offset(left, 0f), androidx.compose.ui.geometry.Size(right - left, h))
+        val sun = series.first().first
+        for (i in 1 until sun.size) {
+            val altitude = (sun[i - 1].second + sun[i].second) / 2
+            val shade = when {
+                altitude >= -0.833 -> Color(0x554F718E)
+                altitude >= -18 -> Color(0x554F416F)
+                else -> Color(0x88202442)
+            }
+            val left = x(sun[i - 1].first).coerceIn(0f, w)
+            val right = x(sun[i].first).coerceIn(0f, w)
+            drawRect(shade, Offset(left, 0f), androidx.compose.ui.geometry.Size((right - left).coerceAtLeast(0f) + 1f, h))
         }
         for (alt in listOf(-45.0, 0.0, 45.0)) {
             drawLine(if (alt == 0.0) Color(0x66FFFFFF) else Color(0x22FFFFFF),
@@ -138,10 +152,18 @@ private fun AltitudeChart(info: NightInfo, targetIdx: Int) {
         for ((s, c) in series) {
             for (i in 1 until s.size) drawLine(c, Offset(x(s[i - 1].first), y(s[i - 1].second)), Offset(x(s[i].first), y(s[i].second)), 2.5f)
         }
+        if (now in from..to) drawLine(AstraColors.Mint, Offset(x(now), 0f), Offset(x(now), h), 3.dp.toPx())
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween) {
+        for (i in 0..4) Text(Astro.fmt(from + (to - from) * i / 4), style = MaterialTheme.typography.labelSmall, color = AstraColors.Dim)
     }
     Text(
-        "Altitude from -90 to 90 degrees. Sun amber, Moon white, Galactic Center red" +
-            (if (targetIdx >= 0) ", target blue" else "") + ". Shaded: astronomical night.",
+        "Green line · phone time ${Astro.fmt(now)}" + (if (now !in from..to) " (outside this date range)" else ""),
+        color = AstraColors.Mint, style = MaterialTheme.typography.bodySmall,
+    )
+    Text(
+        "Background · blue daylight, violet twilight, dark blue astronomical night. Horizon is 0°. Sun amber, Moon white, Galactic Center red" +
+            (if (targetIdx >= 0) ", target blue" else "") + ".",
         modifier = Modifier.padding(top = 4.dp),
         color = AstraColors.Dim, style = MaterialTheme.typography.bodySmall,
     )

@@ -19,6 +19,7 @@ data class GalleryItem(
     val mime: String,
     val size: Long,
     val dateMs: Long,
+    val relativePath: String,
 ) {
     val ext: String get() = name.substringAfterLast('.', "").uppercase()
     val isPhoto: Boolean get() = ext == "JPG" || ext == "JPEG" || ext == "DNG"
@@ -37,6 +38,7 @@ object GalleryRepo {
         val projection = arrayOf(
             MediaStore.Downloads._ID, MediaStore.Downloads.DISPLAY_NAME, MediaStore.Downloads.MIME_TYPE,
             MediaStore.Downloads.SIZE, MediaStore.Downloads.DATE_ADDED,
+            MediaStore.Downloads.RELATIVE_PATH,
         )
         try {
             ctx.contentResolver.query(
@@ -49,11 +51,13 @@ object GalleryRepo {
                 val iMime = c.getColumnIndexOrThrow(MediaStore.Downloads.MIME_TYPE)
                 val iSize = c.getColumnIndexOrThrow(MediaStore.Downloads.SIZE)
                 val iDate = c.getColumnIndexOrThrow(MediaStore.Downloads.DATE_ADDED)
+                val iPath = c.getColumnIndexOrThrow(MediaStore.Downloads.RELATIVE_PATH)
                 while (c.moveToNext()) {
                     out.add(
                         GalleryItem(
                             ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, c.getLong(iId)),
                             c.getString(iName) ?: "?", c.getString(iMime) ?: "", c.getLong(iSize), c.getLong(iDate) * 1000L,
+                            c.getString(iPath).orEmpty(),
                         )
                     )
                 }

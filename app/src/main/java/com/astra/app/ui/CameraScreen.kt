@@ -9,6 +9,13 @@ import android.hardware.SensorManager
 import android.os.SystemClock
 import android.view.Surface
 import android.view.TextureView
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,6 +25,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,6 +40,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -55,6 +65,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.nativeCanvas
@@ -73,6 +84,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.astra.app.CameraViewModel
+import com.astra.app.CaptureMode
 import com.astra.app.CheckUi
 import com.astra.app.FocusUi
 import com.astra.app.Mode
@@ -80,6 +92,8 @@ import com.astra.app.Screen
 import com.astra.app.camera.Analysis
 import com.astra.app.camera.CaptureFormat
 import com.astra.app.camera.Stops
+import com.astra.app.session.SessionHub
+import com.astra.app.session.SessionService
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -115,11 +129,15 @@ private fun mapRot(u: Float, v: Float, rot: Int): Pair<Float, Float> = when (rot
 }
 
 @Composable
-fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
+fun CameraScreen(
+    vm: CameraViewModel, captureMode: CaptureMode?, onStartPlanned: () -> Unit,
+    onClearCaptureMode: () -> Unit, onNavigate: (Screen) -> Unit,
+) {
     val engine = vm.engine
     val lim = engine.limits
     val es by engine.state.collectAsStateWithLifecycle()
-    val analysisState by engine.analysis.collectAsStateWithLifecycle()
+    val sessionEngine by SessionHub.sessionEngine.collectAsStateWithLifecycle()
+    val analysisState by (sessionEngine?.analysis ?: engine.analysis).collectAsStateWithLifecycle()
     val s by vm.settings.collectAsStateWithLifecycle()
     val mode by vm.mode.collectAsStateWithLifecycle()
     val locked by vm.locked.collectAsStateWithLifecycle()
@@ -127,14 +145,18 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
     val format by vm.format.collectAsStateWithLifecycle()
     val focus by vm.focus.collectAsStateWithLifecycle()
     val check by vm.check.collectAsStateWithLifecycle()
+    val session by SessionHub.ui.collectAsStateWithLifecycle()
+    val sessionActive = session.serviceActive
     val a = analysisState
 
     var showGrid by remember { mutableStateOf(false) }
     var showPeaking by remember { mutableStateOf(true) }
     var showLevel by remember { mutableStateOf(true) }
     var showStars by remember { mutableStateOf(false) }
-    var showControls by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(Param.SHUTTER) }
+    LaunchedEffect(sessionEngine, showStars, mode) {
+        sessionEngine?.setStarDetection(showStars || mode == Mode.FOCUS)
+    }
     val roll = rememberRoll()
     val textPaint = remember {
         android.graphics.Paint().apply { isAntiAlias = true; color = 0xFFD9D4CF.toInt() }
@@ -146,12 +168,16 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
         onDispose {
             view.keepScreenOn = false
             vm.cancelShootCountdown()
+            engine.stop()
             engine.detach()
         }
     }
     // The camera must be released when the app is not visible and re-opened when it comes back.
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { vm.cancelShootCountdown(); engine.note("lifecycle ON_STOP"); engine.stop() }
-    LifecycleEventEffect(Lifecycle.Event.ON_START) { engine.note("lifecycle ON_START"); engine.start() }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { engine.note("lifecycle ON_START"); if (!sessionActive) engine.start() }
+    LaunchedEffect(sessionActive) {
+        if (sessionActive) engine.stop() else engine.start()
+    }
 
     // exposure countdown
     var nowMs by remember { mutableLongStateOf(0L) }
@@ -186,35 +212,63 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
     LaunchedEffect(mode) {
         if (mode == Mode.FOCUS && lim.minFocusDiopters > 0f) selected = Param.FOCUS
     }
-    if (showControls) CameraControlsDialog(vm, s) { showControls = false }
-    val (pvExp, pvIso) = engine.previewParams(s)
+    val exposureFixed = captureMode != null || sessionActive
+    LaunchedEffect(captureMode, sessionActive) {
+        if (exposureFixed && lim.manualFocus) selected = Param.FOCUS
+    }
+    fun changeFocus(change: (com.astra.app.camera.ManualSettings) -> com.astra.app.camera.ManualSettings) {
+        vm.update(force = exposureFixed) { change(if (exposureFixed) it.copy(focusLocked = false) else it) }
+        if (sessionActive) SessionHub.runner?.setFocus(vm.settings.value.focusDiopters)
+    }
     val sIdx = Stops.nearestIdx(shutterStops, s.exposureNs)
     val iIdx = Stops.nearestIdxI(isoStops, s.iso)
     val focusT = if (lim.minFocusDiopters > 0f) sqrt(s.focusDiopters / lim.minFocusDiopters).coerceIn(0f, 1f) else 0f
 
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF242936), Color(0xFF10121A))))) {
         Column(Modifier.weight(1f).fillMaxWidth().background(Color.Black)) {
             // ============================================================ preview (constant size in every mode)
             Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black), contentAlignment = Alignment.BottomCenter) {
                 Box(Modifier.aspectRatio(engine.displayAspect)) {
-                    AndroidView(
-                        modifier = Modifier.fillMaxSize(),
-                        factory = { ctx ->
-                            TextureView(ctx).apply {
-                                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                                    override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
-                                        engine.attach(st)
+                    if (!sessionActive) {
+                        AndroidView(
+                            modifier = Modifier.fillMaxSize(),
+                            factory = { ctx ->
+                                TextureView(ctx).apply {
+                                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                                        override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) { engine.attach(st) }
+                                        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
+                                        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean { engine.detach(); return true }
+                                        override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
                                     }
-                                    override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
-                                    override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
-                                        engine.detach()
-                                        return true
-                                    }
-                                    override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
                                 }
-                            }
-                        },
-                    )
+                            },
+                        )
+                    } else {
+                        AndroidView(
+                            modifier = Modifier.fillMaxSize(),
+                            factory = { ctx ->
+                                TextureView(ctx).apply {
+                                    var owner = SessionHub.runner
+                                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                                        override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                                            owner = SessionHub.runner
+                                            owner?.attachPreview(st)
+                                        }
+                                        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
+                                        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                                            owner?.detachPreview(st)
+                                            return true
+                                        }
+                                        override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+                                    }
+                                }
+                            },
+                        )
+                        if (session.previewUnavailable) Text(
+                            "Live preview unavailable with these capture streams. Capture continues.",
+                            Modifier.align(Alignment.Center).padding(16.dp), color = AstraColors.Amber, textAlign = TextAlign.Center,
+                        )
+                    }
                     Canvas(Modifier.fillMaxSize()) {
                         val rot = engine.sensorOrientation
                         if (showGrid) {
@@ -287,17 +341,18 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
                         }
                     }
 
-                    // Exposure readout stays over the preview.
-                    Column(Modifier.align(Alignment.TopStart).padding(8.dp)) {
-                        Text(
-                            (if (s.autoExposure) "Auto exposure" else "${fmtShutter(s.exposureNs)}  ISO ${s.iso}") + "  f/${lim.aperture ?: "?"}",
-                            fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall,
-                        )
-                        if (!s.autoExposure && pvExp < s.exposureNs) {
-                            Text(
-                                "night preview ${fmtShutter(pvExp)} ISO $pvIso",
-                                color = AstraColors.Amber, style = MaterialTheme.typography.labelSmall,
-                            )
+                    if (!sessionActive && captureMode != null) {
+                        Column(
+                            Modifier.align(Alignment.TopEnd).padding(8.dp).clip(RoundedCornerShape(8.dp))
+                                .background(Color(0xCC101117)).padding(8.dp),
+                            horizontalAlignment = Alignment.End,
+                        ) {
+                            Text("${captureMode.label} ready", color = AstraColors.Amber, style = MaterialTheme.typography.labelMedium)
+                            Text("Tap shutter to start", color = AstraColors.Ink, style = MaterialTheme.typography.labelSmall)
+                            OutlinedButton(
+                                onClick = onClearCaptureMode, shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            ) { Text("Exit sessions", style = MaterialTheme.typography.labelMedium) }
                         }
                     }
 
@@ -327,13 +382,16 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
                                 )
                             }
                         }
-                        Mode.FOCUS -> FocusOverlay(focus, s.zoom, vm, Modifier.align(Alignment.BottomCenter))
+                        Mode.FOCUS -> FocusOverlay(focus, s.zoom, vm, Modifier.align(Alignment.BottomCenter), sessionActive) {
+                            changeFocus { it.copy(focusDiopters = 0f) }
+                            vm.resetPeak()
+                        }
                         Mode.CHECK -> CheckOverlay(
                             vm, check, busy = check.running || es.capturing, ready = es.ready,
                             current = "${fmtShutter(s.exposureNs)}  ISO ${s.iso}", modifier = Modifier.align(Alignment.BottomCenter),
                         )
                     }
-                    if (!es.ready) {
+                    if (!sessionActive && !es.ready) {
                         Column(
                             Modifier.align(Alignment.Center).padding(24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -345,6 +403,55 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
                                 textAlign = TextAlign.Center,
                             )
                             if (es.error != null) OutlinedButton(onClick = { engine.restart() }) { Text("Restart camera") }
+                        }
+                    }
+
+                    SessionVisibility(sessionActive, Modifier.align(Alignment.BottomCenter)) {
+                        var sessionNow by remember { mutableLongStateOf(System.currentTimeMillis()) }
+                        LaunchedEffect(session.sessionId, sessionActive, session.captureEndAtMs) {
+                            while (sessionActive) {
+                                sessionNow = System.currentTimeMillis()
+                                delay(if (session.captureEndAtMs > 0) 100 else 1000)
+                            }
+                        }
+                        val exposureLeftMs = (session.captureEndAtMs - sessionNow).coerceAtLeast(0L)
+                        val exposureTotalMs = (session.captureEndAtMs - session.captureStartAtMs).coerceAtLeast(1L)
+                        val exposureProgress = if (session.captureEndAtMs > 0) 1f - exposureLeftMs.toFloat() / exposureTotalMs else 0f
+                        val taskLeftMs = (session.taskEndAtMs - sessionNow).coerceAtLeast(0L)
+                        Column(
+                            Modifier.fillMaxWidth().heightIn(max = 145.dp)
+                                .padding(horizontal = 8.dp, vertical = 6.dp).glassPanel(16)
+                                .verticalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(session.name.ifBlank { "Starting session" }, Modifier.weight(1f), color = AstraColors.Ink, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Button(
+                                    onClick = { SessionService.send(view.context, SessionService.ACTION_CANCEL) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF9D343C), contentColor = Color.White),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                ) { Text("Abort session and stop", style = MaterialTheme.typography.labelSmall) }
+                            }
+                            Text(if (session.framesPlanned > 0) "Frames ${session.framesDone}/${session.framesPlanned}" else "Frames ${session.framesDone}",
+                                color = AstraColors.Ink, style = MaterialTheme.typography.labelMedium)
+                            when {
+                                session.captureEndAtMs > 0 -> {
+                                    Text("Shutter · ${(exposureLeftMs / 1000f).coerceAtLeast(0f).let { "%.1f s left".format(it) }}", color = AstraColors.Amber, style = MaterialTheme.typography.bodySmall)
+                                    LinearProgressIndicator(progress = { exposureProgress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                                }
+                                session.nextAtMs > sessionNow -> {
+                                    Text("Wait · ${((session.nextAtMs - sessionNow + 999) / 1000)} s left · ${session.status}", color = AstraColors.Amber, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                                    val waitTotal = (session.nextAtMs - session.waitStartAtMs).coerceAtLeast(1L)
+                                    LinearProgressIndicator(
+                                        progress = { (1f - (session.nextAtMs - sessionNow).toFloat() / waitTotal).coerceIn(0f, 1f) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                                else -> Text(session.status.ifBlank { "Preparing next frame…" }, color = AstraColors.Dim, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                            }
+                            if (session.taskEndAtMs > 0) Text("Est. ${((taskLeftMs + 59_999) / 60_000)} min remaining", color = AstraColors.Dim, style = MaterialTheme.typography.labelSmall)
+                            if (session.state == "PAUSED") Text("PAUSED · ${session.warning}", color = AstraColors.Amber, style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
@@ -365,14 +472,13 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
             }
             FeatureNavigationBar(
                 actions = listOf(
-                    FeatureAction("Camera controls") { showControls = true },
-                    FeatureAction("Astro capture") { onNavigate(Screen.ASTRO) },
-                    FeatureAction("Observatory") { onNavigate(Screen.OBSERVATORY) },
-                    FeatureAction("Sessions") { onNavigate(Screen.SESSIONS) },
-                    FeatureAction("Stacking") { onNavigate(Screen.STACKING) },
-                    FeatureAction("Startrail") { onNavigate(Screen.STARTRAIL) },
+                    FeatureAction("Long Expos") { onNavigate(Screen.LONG_EXPOS) },
+                    FeatureAction("Star trail") { onNavigate(Screen.STARTRAIL) },
                     FeatureAction("Timelapse") { onNavigate(Screen.TIMELAPSE) },
-                    FeatureAction("Hardware profile") { onNavigate(Screen.HARDWARE) },
+                    FeatureAction("Sessions") { onNavigate(Screen.SESSIONS) },
+                    FeatureAction("Observatory") { onNavigate(Screen.OBSERVATORY) },
+                    FeatureAction("Camera controls") { onNavigate(Screen.CONTROLS) },
+                    FeatureAction("Hardware profiles") { onNavigate(Screen.HARDWARE) },
                     FeatureAction("About") { onNavigate(Screen.ABOUT) },
 
                 ),
@@ -381,8 +487,8 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
 
         // ============================================================ fixed-height control panel
         val values = mapOf(
-            Param.SHUTTER to fmtShutter(shutterStops[sIdx]),
-            Param.ISO to "${isoStops[iIdx]}",
+            Param.SHUTTER to fmtShutter(if (sessionActive && session.exposureNs > 0) session.exposureNs else s.exposureNs),
+            Param.ISO to "${if (sessionActive && session.iso > 0) session.iso else s.iso}",
             Param.FOCUS to (if (s.focusDiopters < 0.005f) "inf" else "%.0f cm".format(100f / s.focusDiopters)),
             Param.ZOOM to "%.1fx".format(s.zoom),
             Param.FORMAT to when (format) {
@@ -391,7 +497,7 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
                 CaptureFormat.RAW_JPEG -> "R+J"
             },
         )
-        TileRow(params, selected, values, locked) { p ->
+        TileRow(params, selected, values, locked, exposureFixed) { p ->
             if (p == Param.FORMAT) vm.cycleFormat() else selected = p
         }
 
@@ -413,9 +519,9 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
                     }
                 })
             Param.FOCUS -> SliderSpec(focusT, 0f..1f, 0,
-                { v -> vm.update { c -> c.copy(focusDiopters = lim.minFocusDiopters * v * v) } },
+                { v -> changeFocus { c -> c.copy(focusDiopters = lim.minFocusDiopters * v * v) } },
                 { d ->
-                    vm.update { c ->
+                    changeFocus { c ->
                         val t = (sqrt(c.focusDiopters / lim.minFocusDiopters) + d * 0.01f).coerceIn(0f, 1f)
                         c.copy(focusDiopters = lim.minFocusDiopters * t * t)
                     }
@@ -424,9 +530,10 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
                 { v -> vm.update { c -> c.copy(zoom = v) } },
                 { d -> vm.update { c -> c.copy(zoom = (c.zoom + d * 0.5f).coerceIn(1f, lim.zoomMax)) } })
         }
-        val adjustmentEnabled = !locked &&
+        val adjustmentEnabled = (!locked || (exposureFixed && selected == Param.FOCUS)) &&
+            (!exposureFixed || (selected != Param.SHUTTER && selected != Param.ISO && selected != Param.FORMAT)) &&
             (!(selected == Param.SHUTTER || selected == Param.ISO || selected == Param.FORMAT) || (lim.manualSensor && !s.autoExposure)) &&
-            (selected != Param.FOCUS || !s.focusLocked)
+            (selected != Param.FOCUS || !s.focusLocked || exposureFixed)
         Box(Modifier.fillMaxWidth().height(44.dp), contentAlignment = Alignment.Center) {
             Row(
                 Modifier.fillMaxWidth(0.82f),
@@ -449,13 +556,28 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
             ModeTabs(mode, Modifier.weight(1f), onSelect = { vm.setMode(it) }, onGallery = { onNavigate(Screen.GALLERY) })
             Spacer(Modifier.width(12.dp))
             ShutterButton(
-                enabled = countdown > 0 || (es.ready && !es.capturing),
+                enabled = !sessionActive && (countdown > 0 || (es.ready && !es.capturing)),
                 capturing = es.capturing || countdown > 0,
                 progress = progress,
                 label = if (countdown > 0) "$countdown" else if (remainingS > 0f) "%.0f".format(remainingS) else "..",
-            ) { if (countdown > 0) vm.cancelShootCountdown() else vm.startTimedCapture() }
+            ) {
+                when {
+                    countdown > 0 -> vm.cancelShootCountdown()
+                    captureMode != null -> onStartPlanned()
+                    else -> vm.startTimedCapture()
+                }
+            }
         }
     }
+}
+
+@Composable
+private fun SessionVisibility(visible: Boolean, modifier: Modifier, content: @Composable () -> Unit) {
+    AnimatedVisibility(
+        visible = visible, modifier = modifier,
+        enter = slideInVertically(tween(230, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(160)),
+        exit = slideOutVertically(tween(190, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(150)),
+    ) { content() }
 }
 
 // ====================================================================== building blocks
@@ -466,7 +588,7 @@ private fun ModeTabs(mode: Mode, modifier: Modifier, onSelect: (Mode) -> Unit, o
         Text(
             "Gallery",
             Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(Color(0xFF12141C))
-                .border(1.dp, Color(0xFF2A2C36), RoundedCornerShape(8.dp))
+                .border(1.dp, Color(0x557D8395), RoundedCornerShape(14.dp))
                 .clickable(onClick = onGallery).padding(vertical = 12.dp),
             textAlign = TextAlign.Center, color = AstraColors.Dim, style = MaterialTheme.typography.labelLarge,
         )
@@ -510,7 +632,7 @@ private fun ShutterButton(enabled: Boolean, capturing: Boolean, progress: Float,
 
 @Composable
 private fun TileRow(
-    params: List<Param>, selected: Param, values: Map<Param, String>, locked: Boolean, onTap: (Param) -> Unit,
+    params: List<Param>, selected: Param, values: Map<Param, String>, locked: Boolean, exposureFixed: Boolean, onTap: (Param) -> Unit,
 ) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
@@ -518,11 +640,12 @@ private fun TileRow(
     ) {
         params.forEach { p ->
             val on = p == selected
+            val disabled = (locked && p != Param.FORMAT && !(exposureFixed && p == Param.FOCUS)) || (exposureFixed && (p == Param.SHUTTER || p == Param.ISO || p == Param.FORMAT))
             Column(
-                Modifier.weight(1f).alpha(if (locked && p != Param.FORMAT) 0.55f else 1f)
-                    .clip(RoundedCornerShape(8.dp))
-                    .border(1.dp, if (on) AstraColors.Red else Color(0xFF2A2C36), RoundedCornerShape(8.dp))
-                    .clickable { onTap(p) }.padding(vertical = 4.dp),
+                Modifier.weight(1f).alpha(if (disabled) 0.45f else 1f)
+                    .clip(RoundedCornerShape(14.dp)).background(Color(0x66343A49))
+                    .border(1.dp, if (on) AstraColors.Red else Color(0x557D8395), RoundedCornerShape(14.dp))
+                    .clickable(enabled = !disabled) { onTap(p) }.padding(vertical = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(p.title, color = if (on) AstraColors.Red else AstraColors.Dim, style = MaterialTheme.typography.labelSmall)
@@ -533,7 +656,7 @@ private fun TileRow(
 }
 
 @Composable
-private fun FocusOverlay(f: FocusUi, zoom: Float, vm: CameraViewModel, modifier: Modifier) {
+private fun FocusOverlay(f: FocusUi, zoom: Float, vm: CameraViewModel, modifier: Modifier, sessionActive: Boolean, onInfinity: () -> Unit) {
     Column(
         modifier.fillMaxWidth().padding(8.dp).clip(RoundedCornerShape(10.dp))
             .background(Color(0xCC000000)).padding(8.dp),
@@ -559,8 +682,8 @@ private fun FocusOverlay(f: FocusUi, zoom: Float, vm: CameraViewModel, modifier:
             Sparkline(f.history, Modifier.width(100.dp).height(24.dp))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(onClick = { vm.autoFocusSweep() }, enabled = !f.sweeping, modifier = Modifier.weight(1f)) { Text("Auto sweep") }
-            OutlinedButton(onClick = { vm.setInfinity() }, enabled = !f.sweeping, modifier = Modifier.weight(1f)) { Text("Infinity") }
+            OutlinedButton(onClick = { vm.autoFocusSweep() }, enabled = !f.sweeping && !sessionActive, modifier = Modifier.weight(1f)) { Text("Auto sweep") }
+            OutlinedButton(onClick = onInfinity, enabled = !f.sweeping, modifier = Modifier.weight(1f)) { Text("Infinity") }
             OutlinedButton(onClick = { vm.resetPeak() }, modifier = Modifier.weight(1f)) { Text("Reset") }
         }
         if (f.sweeping) LinearProgressIndicator(Modifier.fillMaxWidth())

@@ -17,7 +17,7 @@ import kotlinx.coroutines.launch
 
 /** Creates a session, asks for the notification permission once, and starts the foreground service. */
 @Composable
-fun rememberStarter(onStarted: () -> Unit, create: suspend () -> Long): () -> Unit {
+fun rememberStarter(onStarted: () -> Unit, onFailure: () -> Unit = {}, create: suspend () -> Long): () -> Unit {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val createNow by rememberUpdatedState(create)
@@ -28,6 +28,7 @@ fun rememberStarter(onStarted: () -> Unit, create: suspend () -> Long): () -> Un
                 SessionService.startSession(ctx, id)
                 onStarted()
             } catch (e: Exception) {
+                onFailure()
                 Toast.makeText(ctx, "Could not start: ${e.message}", Toast.LENGTH_LONG).show()
             }
         }

@@ -1,5 +1,9 @@
 # Panduan fitur ASTRA
 
+Pengaturan fitur dibuka sebagai panel yang naik dari bawah kamera. Gulir panel untuk melihat semua pilihan dan pilih Close untuk menutupnya. Setelah memilih Use settings, tekan shutter utama untuk memulai. Exit sessions membatalkan pilihan mode sebelum capture. Shutter dan ISO mengikuti pengaturan capture dan terkunci selama mode dipilih. Focus tetap dapat disesuaikan jika kamera mendukung fokus manual. Saat sesi berjalan, panel kecil menampilkan progres dan estimasi dalam menit. Tombol Abort session and stop menghentikan sesi sambil mempertahankan frame yang sudah disimpan.
+
+Grafik Observatory menampilkan garis hijau untuk waktu ponsel saat berada dalam rentang tanggal grafik. Latar biru menunjukkan siang, ungu menunjukkan senja, dan biru gelap menunjukkan malam astronomi. Label di bawah grafik menunjukkan waktu lokal.
+
 ## Camera
 
 Pilih Shoot. Ketuk Shutter, ISO, Focus, Zoom atau Format yang tersedia, lalu gunakan slider atau tombol minus dan plus. Ketuk Format untuk berganti pilihan yang didukung. Buka Camera controls dari bar fitur yang dapat digeser untuk pengaturan exposure dan white balance.
@@ -18,15 +22,15 @@ Pilih Check untuk Test frame atau Linearity. Jika rekomendasi tersedia, Apply me
 
 ## Gallery
 
-Pilih Gallery di bar mode. Photos menampilkan foto dan hasil yang ditemukan ASTRA. Ketuk foto untuk membuka detailnya. Logs and reports menampilkan folder kategori. Pilih Crash, Camera, Focus, Exposure, Sessions, Processing, Observatory atau Hardware jika tersedia, lalu ketuk berkas untuk membacanya. All log folders kembali ke daftar kategori. Refresh memuat ulang daftar.
+Pilih Gallery di bar mode. Photos menampilkan folder berdasarkan lokasi sesi agar frame sesi berbeda tidak bercampur. Buka folder untuk melihat foto dan hasilnya. Stacking dibuka dari tombol di halaman Gallery. Logs and reports menampilkan folder kategori. Pilih Crash, Camera, Focus, Exposure, Sessions, Processing, Observatory atau Hardware jika tersedia, lalu ketuk berkas untuk membacanya. All log folders kembali ke daftar kategori. Refresh memuat ulang daftar.
 
 Log baru disimpan di Download/ASTRA experimental log/ dalam subfolder kategori. Log lama tetap di lokasi semula dan dikelompokkan di Gallery berdasarkan nama.
 
-## Astro capture
+## Long Expos
 
-Buka Astro capture dari bar fitur. Pilih preset atau Custom, lalu atur Shutter, ISO, Interval, Frames dan Format. Pilih metode stacking untuk pemrosesan berikutnya. Bracketing menambahkan exposure −1 EV dan +1 EV pada setiap interval.
+Buka Long Expos dari bar fitur. Pilih preset atau Custom, lalu atur Shutter, ISO, Interval, Frames dan Format. Pilih metode stacking untuk pemrosesan berikutnya. Bracketing menambahkan exposure −1 EV dan +1 EV pada setiap interval.
 
-Atur Darks, Bias dan Flats jika diperlukan. Darks dan bias membutuhkan lensa tertutup, sedangkan flats membutuhkan permukaan terang merata. Atur jadwal dan target, baca Check, lalu pilih Start capture session. Pemrosesan otomatis dapat diaktifkan.
+Atur Darks, Bias dan Flats jika diperlukan. Darks dan bias membutuhkan lensa tertutup, sedangkan flats membutuhkan permukaan terang merata. Atur jadwal dan target, baca Check, lalu pilih Use Long Expos settings. Di Camera, tekan shutter utama untuk memulai. Overlay menampilkan jumlah frame, progres shutter, jeda antarframe, serta sisa waktu task. Exit sessions kembali ke pengambilan satu foto. Pemrosesan otomatis dapat diaktifkan.
 
 ## Observatory
 
@@ -36,7 +40,7 @@ Atur opsi Plan the whole night untuk menyusun jadwal. Create the schedule membuk
 
 ## Startrail
 
-Pilih Basic, Extended, Adaptive atau Custom. Atur exposure, ISO, interval dan jumlah frame atau durasi adaptif. Pilih format dan opsi darks. Start startrail session memulai sesi.
+Pilih Basic, Extended, Adaptive atau Custom. Atur exposure, ISO, interval dan jumlah frame atau durasi adaptif. Pilih format dan opsi darks. Use Star trail settings kembali ke Camera; tekan shutter utama untuk memulai sesi dengan overlay progres.
 
 Pada Build a startrail image, pilih sesi dan metode blend. Opsi stabilisasi, hot pixel correction dan finishing tersedia sesuai tahap pemrosesan. Pada preview finishing, ketuk gambar untuk menempatkan kutub atau titik horizon sesuai mode yang dipilih. Simpan hasil melalui Save image.
 
@@ -44,7 +48,7 @@ Pada Build a startrail image, pilih sesi dan metode blend. Opsi stabilisasi, hot
 
 Pilih Manual, Sunset to night, Night to sunrise atau Custom adaptive. Mode Manual memakai exposure tetap. Mode adaptif menyediakan batas exposure dan pilihan white balance. Atur interval, durasi, resolusi, frame rate dan codec video.
 
-Start timelapse session memulai pengambilan. Render a video from captured frames dapat digunakan untuk sesi yang memiliki sedikitnya dua frame. Deflicker membantu meratakan perubahan terang antarfoto.
+Use Timelapse settings kembali ke Camera. Tekan shutter utama untuk memulai dan melihat overlay progres. Render a video from captured frames dapat digunakan untuk sesi yang memiliki sedikitnya dua frame. Deflicker membantu meratakan perubahan terang antarfoto.
 
 ## Stacking
 

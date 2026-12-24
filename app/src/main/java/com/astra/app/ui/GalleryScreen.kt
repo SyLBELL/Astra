@@ -66,7 +66,7 @@ private fun fmtDate(ms: Long): String = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", 
 private fun fmtSize(b: Long): String = if (b >= 1_000_000) "%.1f MB".format(b / 1e6) else "%.0f KB".format(b / 1e3)
 
 @Composable
-fun GalleryScreen(onBack: () -> Unit) {
+fun GalleryScreen(onBack: () -> Unit, onStacking: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var items by remember { mutableStateOf<List<GalleryItem>>(emptyList()) }
@@ -75,6 +75,7 @@ fun GalleryScreen(onBack: () -> Unit) {
     var openPhoto by remember { mutableStateOf<GalleryItem?>(null) }
     var openLog by remember { mutableStateOf<GalleryItem?>(null) }
     var logCategory by remember { mutableStateOf<LogCategory?>(null) }
+    var photoFolder by remember { mutableStateOf<String?>(null) }
 
     fun reload() {
         scope.launch {
@@ -90,8 +91,9 @@ fun GalleryScreen(onBack: () -> Unit) {
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("Camera") }
-            Text("Gallery", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            if (!LocalFeatureSheet.current) TextButton(onClick = onBack) { Text("Camera") }
+            Text("Photos & reports", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f).padding(start = 8.dp))
+            TextButton(onClick = onStacking) { Text("Stacking") }
             TextButton(onClick = { reload() }) { Text("Refresh") }
         }
         Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -105,16 +107,40 @@ fun GalleryScreen(onBack: () -> Unit) {
         } else if (tab == 0) {
             if (photos.isEmpty()) {
                 Text("No photos yet. Shoot something in the Camera screen.", Modifier.padding(16.dp), color = AstraColors.Dim)
-            }
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
-                contentPadding = PaddingValues(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                items(photos, key = { it.uri.toString() }) { item ->
-                    Thumb(item, Modifier.aspectRatio(1f).clip(RoundedCornerShape(6.dp)).clickable { openPhoto = item })
+            } else {
+                val folders = photos.groupBy { it.relativePath.ifBlank { "Download/ASTRA/Other" } }.toSortedMap()
+                if (photoFolder == null) {
+                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        folders.forEach { (path, files) ->
+                            item(key = path) {
+                                Column(
+                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(AstraColors.Panel)
+                                        .clickable { photoFolder = path }.padding(14.dp),
+                                ) {
+                                    val folder = path.trimEnd('/').substringAfterLast('/').ifBlank { "ASTRA" }
+                                    Text(folder, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                    Text(path.trimEnd('/').substringBeforeLast('/', "ASTRA").substringAfterLast('/'), color = AstraColors.Dim, style = MaterialTheme.typography.labelSmall)
+                                    Text("${files.size} photos · ${files.sumOf { it.size }.let(::fmtSize)}", color = AstraColors.Dim, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Column(Modifier.fillMaxSize()) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = { photoFolder = null }) { Text("All folders") }
+                            Text(photoFolder!!.removePrefix("Download/ASTRA/").trimEnd('/'), style = MaterialTheme.typography.titleSmall)
+                        }
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(3), contentPadding = PaddingValues(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            items(folders[photoFolder].orEmpty(), key = { it.uri.toString() }) { item ->
+                                Thumb(item, Modifier.aspectRatio(1f).clip(RoundedCornerShape(6.dp)).clickable { openPhoto = item })
+                            }
+                        }
+                    }
                 }
             }
         } else {

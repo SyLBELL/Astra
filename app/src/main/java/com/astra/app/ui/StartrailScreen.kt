@@ -38,10 +38,9 @@ import kotlinx.coroutines.delay
 import kotlin.math.max
 
 @Composable
-fun StartrailScreen(vm: PlanViewModel, pv: ProcViewModel, onBack: () -> Unit, onSession: () -> Unit) {
+fun StartrailScreen(vm: PlanViewModel, pv: ProcViewModel, onBack: () -> Unit, onReady: () -> Unit) {
     val stops = remember { Stops.shutterNs(vm.hw.asLimits()) }
     val isos = remember { Stops.iso(vm.hw.asLimits()) }
-    val start = rememberStarter(onSession) { vm.createTrail() }
     val sessions by vm.sessions.collectAsState()
     val proc by ProcessHub.state.collectAsState()
     val custom = Presets.STARTRAIL.size
@@ -74,7 +73,7 @@ fun StartrailScreen(vm: PlanViewModel, pv: ProcViewModel, onBack: () -> Unit, on
         }
         Section("Sky advice") { InfoLines(vm.trailAdvice()) }
         if (SessionHub.running) Text("A session is already running. Stop it before starting another.", color = AstraColors.Amber)
-        Primary("Start startrail session", enabled = !SessionHub.running, onClick = start)
+        Primary("Use Star trail settings", enabled = !SessionHub.running, onClick = onReady)
 
         // ------------------------------------------------------------------ processing
         Section("Build a startrail image") {
