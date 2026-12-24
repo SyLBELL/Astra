@@ -73,6 +73,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.astra.app.CameraViewModel
+import com.astra.app.CaptureMode
 import com.astra.app.CheckUi
 import com.astra.app.FocusUi
 import com.astra.app.Mode
@@ -80,6 +81,7 @@ import com.astra.app.Screen
 import com.astra.app.camera.Analysis
 import com.astra.app.camera.CaptureFormat
 import com.astra.app.camera.Stops
+import com.astra.app.session.SessionHub
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -115,7 +117,10 @@ private fun mapRot(u: Float, v: Float, rot: Int): Pair<Float, Float> = when (rot
 }
 
 @Composable
-fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
+fun CameraScreen(
+    vm: CameraViewModel, captureMode: CaptureMode?, onStartPlanned: () -> Unit,
+    onClearCaptureMode: () -> Unit, onNavigate: (Screen) -> Unit,
+) {
     val engine = vm.engine
     val lim = engine.limits
     val es by engine.state.collectAsStateWithLifecycle()
@@ -127,6 +132,8 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
     val format by vm.format.collectAsStateWithLifecycle()
     val focus by vm.focus.collectAsStateWithLifecycle()
     val check by vm.check.collectAsStateWithLifecycle()
+    val session by SessionHub.ui.collectAsStateWithLifecycle()
+    val sessionActive = session.serviceActive
     val a = analysisState
 
     var showGrid by remember { mutableStateOf(false) }
@@ -146,12 +153,16 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
         onDispose {
             view.keepScreenOn = false
             vm.cancelShootCountdown()
+            engine.stop()
             engine.detach()
         }
     }
     // The camera must be released when the app is not visible and re-opened when it comes back.
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { vm.cancelShootCountdown(); engine.note("lifecycle ON_STOP"); engine.stop() }
-    LifecycleEventEffect(Lifecycle.Event.ON_START) { engine.note("lifecycle ON_START"); engine.start() }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { engine.note("lifecycle ON_START"); if (!sessionActive) engine.start() }
+    LaunchedEffect(sessionActive) {
+        if (sessionActive) engine.stop() else engine.start()
+    }
 
     // exposure countdown
     var nowMs by remember { mutableLongStateOf(0L) }
@@ -197,24 +208,46 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
             // ============================================================ preview (constant size in every mode)
             Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black), contentAlignment = Alignment.BottomCenter) {
                 Box(Modifier.aspectRatio(engine.displayAspect)) {
-                    AndroidView(
-                        modifier = Modifier.fillMaxSize(),
-                        factory = { ctx ->
-                            TextureView(ctx).apply {
-                                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                                    override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
-                                        engine.attach(st)
+                    if (!sessionActive) {
+                        AndroidView(
+                            modifier = Modifier.fillMaxSize(),
+                            factory = { ctx ->
+                                TextureView(ctx).apply {
+                                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                                        override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) { engine.attach(st) }
+                                        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
+                                        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean { engine.detach(); return true }
+                                        override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
                                     }
-                                    override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
-                                    override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
-                                        engine.detach()
-                                        return true
-                                    }
-                                    override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
                                 }
-                            }
-                        },
-                    )
+                            },
+                        )
+                    } else {
+                        AndroidView(
+                            modifier = Modifier.fillMaxSize(),
+                            factory = { ctx ->
+                                TextureView(ctx).apply {
+                                    var owner = SessionHub.runner
+                                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                                        override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                                            owner = SessionHub.runner
+                                            owner?.attachPreview(st)
+                                        }
+                                        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
+                                        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                                            owner?.detachPreview(st)
+                                            return true
+                                        }
+                                        override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+                                    }
+                                }
+                            },
+                        )
+                        if (session.previewUnavailable) Text(
+                            "Live preview unavailable with these capture streams. Capture continues.",
+                            Modifier.align(Alignment.Center).padding(16.dp), color = AstraColors.Amber, textAlign = TextAlign.Center,
+                        )
+                    }
                     Canvas(Modifier.fillMaxSize()) {
                         val rot = engine.sensorOrientation
                         if (showGrid) {
@@ -301,6 +334,18 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
                         }
                     }
 
+                    if (!sessionActive && captureMode != null) {
+                        Column(
+                            Modifier.align(Alignment.TopEnd).padding(8.dp).clip(RoundedCornerShape(8.dp))
+                                .background(Color(0xCC101117)).padding(8.dp),
+                            horizontalAlignment = Alignment.End,
+                        ) {
+                            Text("${captureMode.label} ready", color = AstraColors.Amber, style = MaterialTheme.typography.labelMedium)
+                            Text("Tap shutter to start", color = AstraColors.Ink, style = MaterialTheme.typography.labelSmall)
+                            Text("Clear", Modifier.clickable(onClick = onClearCaptureMode).padding(top = 4.dp), color = AstraColors.Dim, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+
                     // ---- bottom overlays: different content per mode, but the preview never resizes
                     when (mode) {
                         Mode.SHOOT -> {
@@ -333,7 +378,7 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
                             current = "${fmtShutter(s.exposureNs)}  ISO ${s.iso}", modifier = Modifier.align(Alignment.BottomCenter),
                         )
                     }
-                    if (!es.ready) {
+                    if (!sessionActive && !es.ready) {
                         Column(
                             Modifier.align(Alignment.Center).padding(24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -345,6 +390,46 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
                                 textAlign = TextAlign.Center,
                             )
                             if (es.error != null) OutlinedButton(onClick = { engine.restart() }) { Text("Restart camera") }
+                        }
+                    }
+
+                    if (sessionActive) {
+                        var sessionNow by remember { mutableLongStateOf(System.currentTimeMillis()) }
+                        LaunchedEffect(session.sessionId, sessionActive) {
+                            while (sessionActive) { sessionNow = System.currentTimeMillis(); delay(250) }
+                        }
+                        val exposureLeftMs = (session.captureEndAtMs - sessionNow).coerceAtLeast(0L)
+                        val exposureTotalMs = (session.captureEndAtMs - session.captureStartAtMs).coerceAtLeast(1L)
+                        val exposureProgress = if (session.captureEndAtMs > 0) 1f - exposureLeftMs.toFloat() / exposureTotalMs else 0f
+                        val taskLeftMs = (session.taskEndAtMs - sessionNow).coerceAtLeast(0L)
+                        Column(
+                            Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(max = 176.dp)
+                                .padding(horizontal = 8.dp, vertical = 6.dp).clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xDD101117)).verticalScroll(rememberScrollState()).padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text("${session.name} · ${session.taskIndex}/${session.taskCount} ${session.taskTitle}", color = AstraColors.Ink, style = MaterialTheme.typography.labelLarge, maxLines = 2)
+                            Text(
+                                if (session.framesPlanned > 0) "Frames ${session.framesDone}/${session.framesPlanned}" else "Frames ${session.framesDone}",
+                                color = AstraColors.Ink, style = MaterialTheme.typography.bodyMedium,
+                            )
+                            when {
+                                session.captureEndAtMs > 0 -> {
+                                    Text("Shutter · ${(exposureLeftMs / 1000f).coerceAtLeast(0f).let { "%.1f s left".format(it) }}", color = AstraColors.Amber, style = MaterialTheme.typography.bodySmall)
+                                    LinearProgressIndicator(progress = { exposureProgress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                                }
+                                session.nextAtMs > sessionNow -> {
+                                    Text("Wait · ${((session.nextAtMs - sessionNow + 999) / 1000)} s left · ${session.status}", color = AstraColors.Amber, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                                    val waitTotal = (session.nextAtMs - session.waitStartAtMs).coerceAtLeast(1L)
+                                    LinearProgressIndicator(
+                                        progress = { (1f - (session.nextAtMs - sessionNow).toFloat() / waitTotal).coerceIn(0f, 1f) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                                else -> Text(session.status.ifBlank { "Preparing next frame…" }, color = AstraColors.Dim, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                            }
+                            if (session.taskEndAtMs > 0) Text("Estimated task finish in ${((taskLeftMs + 999) / 1000)} s", color = AstraColors.Dim, style = MaterialTheme.typography.labelSmall)
+                            if (session.state == "PAUSED") Text("PAUSED · ${session.warning}", color = AstraColors.Amber, style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
@@ -365,14 +450,13 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
             }
             FeatureNavigationBar(
                 actions = listOf(
-                    FeatureAction("Camera controls") { showControls = true },
-                    FeatureAction("Astro capture") { onNavigate(Screen.ASTRO) },
-                    FeatureAction("Observatory") { onNavigate(Screen.OBSERVATORY) },
-                    FeatureAction("Sessions") { onNavigate(Screen.SESSIONS) },
-                    FeatureAction("Stacking") { onNavigate(Screen.STACKING) },
-                    FeatureAction("Startrail") { onNavigate(Screen.STARTRAIL) },
+                    FeatureAction("Long Expos") { onNavigate(Screen.LONG_EXPOS) },
+                    FeatureAction("Star trail") { onNavigate(Screen.STARTRAIL) },
                     FeatureAction("Timelapse") { onNavigate(Screen.TIMELAPSE) },
-                    FeatureAction("Hardware profile") { onNavigate(Screen.HARDWARE) },
+                    FeatureAction("Sessions") { onNavigate(Screen.SESSIONS) },
+                    FeatureAction("Observatory") { onNavigate(Screen.OBSERVATORY) },
+                    FeatureAction("Camera controls") { showControls = true },
+                    FeatureAction("Hardware profiles") { onNavigate(Screen.HARDWARE) },
                     FeatureAction("About") { onNavigate(Screen.ABOUT) },
 
                 ),
@@ -449,11 +533,17 @@ fun CameraScreen(vm: CameraViewModel, onNavigate: (Screen) -> Unit) {
             ModeTabs(mode, Modifier.weight(1f), onSelect = { vm.setMode(it) }, onGallery = { onNavigate(Screen.GALLERY) })
             Spacer(Modifier.width(12.dp))
             ShutterButton(
-                enabled = countdown > 0 || (es.ready && !es.capturing),
+                enabled = !sessionActive && (countdown > 0 || (es.ready && !es.capturing)),
                 capturing = es.capturing || countdown > 0,
                 progress = progress,
                 label = if (countdown > 0) "$countdown" else if (remainingS > 0f) "%.0f".format(remainingS) else "..",
-            ) { if (countdown > 0) vm.cancelShootCountdown() else vm.startTimedCapture() }
+            ) {
+                when {
+                    countdown > 0 -> vm.cancelShootCountdown()
+                    captureMode != null -> onStartPlanned()
+                    else -> vm.startTimedCapture()
+                }
+            }
         }
     }
 }

@@ -80,7 +80,7 @@ fun SessionScreen(vm: PlanViewModel, onBack: () -> Unit) {
                 ctx.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}")))
             }) { Text("Allow background use") }
         }
-        if (sessions.isEmpty()) Text("No sessions yet. Create one from Astro capture, Startrail, Timelapse or Observatory.", color = AstraColors.Dim)
+        if (sessions.isEmpty()) Text("No sessions yet. Create one from Long Expos, Star trail, Timelapse or Observatory.", color = AstraColors.Dim)
         sessions.forEach { s ->
             val interrupted = !running && (s.state == "RUNNING" || s.state == "PAUSED")
             val open = SessionSelection.id == s.id

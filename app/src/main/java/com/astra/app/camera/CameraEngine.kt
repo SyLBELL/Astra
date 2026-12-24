@@ -220,7 +220,7 @@ class CameraEngine(private val context: Context, val cameraId: String) {
     val analysis = MutableStateFlow<Analysis?>(null)
     @Volatile var frameCounter = 0L
 
-    private var thread: HandlerThread? = null
+    @Volatile private var thread: HandlerThread? = null
     @Volatile private var handler: Handler? = null
     private var device: CameraDevice? = null
     private var session: CameraCaptureSession? = null
@@ -228,6 +228,11 @@ class CameraEngine(private val context: Context, val cameraId: String) {
     private var yuvReader: ImageReader? = null
     private var jpegReader: ImageReader? = null
     private var previewSurface: Surface? = null
+    private var previewHasAnalysis = false
+    private var previewInSession = false
+    private var sessionGeneration = 0L
+    @Volatile var previewConfigured: ((Boolean) -> Unit)? = null
+    @Volatile private var captureStreamPriority = false
     private var peakEma: FloatArray? = null
     private var lumaBuf = FloatArray(0)
 
@@ -244,7 +249,7 @@ class CameraEngine(private val context: Context, val cameraId: String) {
     private var sessionLog: RunLog? = null
     private var sessionLogged = false
     private var errorLogs = 0
-    private var texture: SurfaceTexture? = null
+    @Volatile private var texture: SurfaceTexture? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var analysisThread: HandlerThread? = null
     private var analysisHandler: Handler? = null
@@ -289,7 +294,46 @@ class CameraEngine(private val context: Context, val cameraId: String) {
 
     fun attach(st: SurfaceTexture) {
         texture = st
+        st.setDefaultBufferSize(previewSize.width, previewSize.height)
+        if (thread != null) {
+            replacePreview(Surface(st))
+            return
+        }
         start()
+    }
+
+    /** Add the live preview output to an already-running capture-only session. */
+    fun attachPreview(st: SurfaceTexture) {
+        captureStreamPriority = true
+        attach(st)
+    }
+
+    /** Remove only the UI preview output; keep the camera open for the foreground capture session. */
+    fun detachPreview(st: SurfaceTexture) {
+        if (texture !== st) return
+        texture = null
+        if (thread != null) replacePreview(null)
+    }
+
+    private fun replacePreview(surface: Surface?) {
+        val h = handler
+        if (h == null) { surface?.release(); return }
+        fun configure() {
+            if (handler !== h) { surface?.release(); return }
+            if (state.value.capturing) {
+                h.postDelayed({ configure() }, 150)
+                return
+            }
+            val d = device
+            sessionGeneration++
+            runCatching { session?.close() }; session = null
+            previewInSession = false
+            runCatching { previewSurface?.release() }
+            previewSurface = surface
+            state.update { it.copy(ready = false) }
+            if (d != null) createSession(d, jpegReader != null)
+        }
+        h.post { configure() }
     }
 
     fun detach() {
@@ -423,6 +467,7 @@ class CameraEngine(private val context: Context, val cameraId: String) {
         runCatching { pendingJpeg?.close() }; pendingJpeg = null
         pendingResult = null
         runCatching { previewSurface?.release() }; previewSurface = null
+        previewInSession = false
         runCatching { ioExecutor?.shutdown() }; ioExecutor = null
         runCatching { analysisThread?.quitSafely() }; analysisThread = null; analysisHandler = null
         note("stop camera")
@@ -465,17 +510,23 @@ class CameraEngine(private val context: Context, val cameraId: String) {
         }
     }
 
-    private fun createSession(d: CameraDevice, withJpeg: Boolean) {
+    private fun createSession(d: CameraDevice, withJpeg: Boolean, withAnalysis: Boolean = true, withPreview: Boolean = true) {
         val h = handler ?: return
+        val generation = ++sessionGeneration
         val jr = if (withJpeg) jpegReader else null
-        val outputs = listOfNotNull(previewSurface, if (previewSurface != null) yuvReader?.surface else null, rawReader?.surface, jr?.surface)
+        val preview = if (withPreview) previewSurface else null
+        val analysisOutput = preview != null && withAnalysis
+        val outputs = listOfNotNull(preview, if (analysisOutput) yuvReader?.surface else null, rawReader?.surface, jr?.surface)
             .map { OutputConfiguration(it) }
         val cfg = SessionConfiguration(
             SessionConfiguration.SESSION_REGULAR, outputs, Executor { r -> h.post(r) },
             object : CameraCaptureSession.StateCallback() {
                 override fun onConfigured(s: CameraCaptureSession) {
-                    if (handler == null) { s.close(); return }
+                    if (handler !== h || generation != sessionGeneration) { s.close(); return }
                     session = s
+                    previewHasAnalysis = analysisOutput
+                    previewInSession = preview != null
+                    previewConfigured?.invoke(preview != null)
                     state.update { it.copy(ready = true, message = null, error = null, jpegSupported = jr != null) }
                     sessionLog?.let { l ->
                         l.log("Session configured. JPEG stream: ${jr != null}")
@@ -485,9 +536,16 @@ class CameraEngine(private val context: Context, val cameraId: String) {
                     applyRepeating()
                 }
                 override fun onConfigureFailed(s: CameraCaptureSession) {
-                    if (jr != null) {
+                    if (handler !== h || generation != sessionGeneration) { s.close(); return }
+                    s.close()
+                    if (captureStreamPriority && jr != null && preview != null && withAnalysis) {
+                        createSession(d, withJpeg = true, withAnalysis = false)
+                    } else if (captureStreamPriority && jr != null && preview != null) {
+                        // Preserve the requested capture streams if the HAL cannot also provide preview.
+                        createSession(d, withJpeg = true, withAnalysis = false, withPreview = false)
+                    } else if (jr != null) {
                         sessionLog?.log("HAL rejected the 4-stream combination with JPEG; retrying with 3 streams")
-                        createSession(d, withJpeg = false) // HAL refused 4 streams: drop JPEG
+                        createSession(d, withJpeg = false, withAnalysis = withAnalysis, withPreview = withPreview)
                     }
                     else fail("The HAL rejected the preview + analysis + RAW stream combination.")
                 }
@@ -562,13 +620,12 @@ class CameraEngine(private val context: Context, val cameraId: String) {
     private fun applyRepeating() {
         val d = device ?: return
         val s = session ?: return
-        val surf = previewSurface ?: return
-        val yuv = yuvReader ?: return
+        val surf = if (previewInSession) previewSurface ?: return else return
         if (sensorBusy) return
         try {
             val req = d.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                 addTarget(surf)
-                addTarget(yuv.surface)
+                if (previewHasAnalysis) yuvReader?.let { addTarget(it.surface) }
                 applyManual(this, settings, preview = true)
             }.build()
             s.setRepeatingRequest(req, null, handler)

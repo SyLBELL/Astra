@@ -19,7 +19,7 @@ Pilihan kamera bergantung pada kemampuan perangkat. Untuk sesi panjang, periksa 
 | Grid, Peak, Stars, Level, Lock | [Overlay](features.md#overlay-dan-lock) | CameraScreen.kt |
 | Focus dan Check | [Focus dan Check](features.md#focus-dan-check) | CameraScreen.kt, CameraViewModel.kt |
 | Gallery | [Gallery](features.md#gallery) | GalleryScreen.kt |
-| Astro capture | [Astro capture](features.md#astro-capture) | AstroCaptureScreen.kt |
+| Long Expos | [Long Expos](features.md#long-expos) | AstroCaptureScreen.kt |
 | Observatory | [Observatory](features.md#observatory) | ObservatoryScreen.kt |
 | Startrail | [Startrail](features.md#startrail) | StartrailScreen.kt |
 | Timelapse | [Timelapse](features.md#timelapse) | TimelapseScreen.kt |

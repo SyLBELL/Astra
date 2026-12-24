@@ -11,7 +11,7 @@ Ambil setelah Infinix tersedia. Gunakan orientasi potret, hindari informasi loka
 | 05 | 05-focus.png | Focus | Bantuan fokus |
 | 06 | 06-check.png | Check | Tanpa menjalankan pengujian panjang |
 | 07 | 07-gallery.png | Gallery | Photos, folder Logs and reports dan isi kategori |
-| 08 | 08-astro.png | Astro capture | Preset dan pengaturan |
+| 08 | 08-long-expos.png | Long Expos | Preset dan pengaturan |
 | 09 | 09-observatory.png | Observatory | Night dan grafik |
 | 10 | 10-observatory-plan.png | Observatory | Target dan rencana malam |
 | 11 | 11-startrail.png | Startrail | Capture preset dan pengaturan |
@@ -21,6 +21,8 @@ Ambil setelah Infinix tersedia. Gunakan orientasi potret, hindari informasi loka
 | 15 | 15-sessions.png | Sessions | Daftar atau status sesi |
 | 16 | 16-hardware.png | Hardware profile | Profil kamera |
 | 17 | 17-about.png | About | Logo horizontal |
+| 18 | 18-session-overlay.png | Camera | Progres shutter dan jeda saat sesi berjalan, setelah pengguna mengizinkan capture |
+| 19 | 19-gallery-folders.png | Gallery | Folder sesi dan tombol Stacking |
 
 Simpan gambar yang sudah diperiksa di docs/user-guide/images/. Tambahkan gambar ke halaman terkait setelah pengambilan. Jika layar panjang, ambil beberapa bagian dengan akhiran -a, -b. Lewati layar yang memerlukan data yang belum tersedia dan catat alasannya.
 

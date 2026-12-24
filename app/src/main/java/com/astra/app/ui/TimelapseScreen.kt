@@ -16,11 +16,10 @@ import com.astra.app.session.SessionHub
 import kotlin.math.max
 
 @Composable
-fun TimelapseScreen(vm: PlanViewModel, pv: ProcViewModel, onBack: () -> Unit, onSession: () -> Unit) {
+fun TimelapseScreen(vm: PlanViewModel, pv: ProcViewModel, onBack: () -> Unit, onReady: () -> Unit) {
     val lim = remember { vm.hw.asLimits() }
     val stops = remember { Stops.shutterNs(lim) }
     val isos = remember { Stops.iso(lim) }
-    val start = rememberStarter(onSession) { vm.createLapse() }
     val (info, warn) = vm.lapseLines()
     val sessions by vm.sessions.collectAsState()
     val adaptive = vm.lMode != 0
@@ -75,7 +74,7 @@ fun TimelapseScreen(vm: PlanViewModel, pv: ProcViewModel, onBack: () -> Unit, on
         }
         Section("Check") { InfoLines(info); Warn(warn) }
         if (SessionHub.running) Text("A session is already running. Stop it before starting another.", color = AstraColors.Amber)
-        Primary("Start timelapse session", enabled = !SessionHub.running, onClick = start)
+        Primary("Use Timelapse settings", enabled = !SessionHub.running, onClick = onReady)
 
         val lapses = sessions.filter { it.kind == "TIMELAPSE" || it.kind == "NIGHT" }
         Section("Render a video from captured frames") {

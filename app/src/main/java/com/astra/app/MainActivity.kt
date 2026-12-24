@@ -43,8 +43,10 @@ import com.astra.app.ui.SessionSelection
 import com.astra.app.ui.StackingScreen
 import com.astra.app.ui.StartrailScreen
 import com.astra.app.ui.TimelapseScreen
+import com.astra.app.ui.rememberStarter
 
-enum class Screen { CAMERA, GALLERY, HARDWARE, ASTRO, OBSERVATORY, SESSIONS, STACKING, STARTRAIL, TIMELAPSE, ABOUT }
+enum class Screen { CAMERA, GALLERY, HARDWARE, LONG_EXPOS, OBSERVATORY, SESSIONS, STACKING, STARTRAIL, TIMELAPSE, ABOUT }
+enum class CaptureMode(val label: String) { LONG_EXPOS("Long Expos"), STARTRAIL("Star trail"), TIMELAPSE("Timelapse") }
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -62,27 +64,47 @@ class MainActivity : ComponentActivity() {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     if (granted) {
                         var screen by remember { mutableStateOf(Screen.CAMERA) }
+                        var captureMode by remember { mutableStateOf<CaptureMode?>(null) }
                         var recoveryDismissed by remember { mutableStateOf(false) }
                         val plan = viewModel<PlanViewModel>()
                         val proc = viewModel<ProcViewModel>()
                         val obs = viewModel<ObsViewModel>()
+                        val cameraVm = viewModel<CameraViewModel>()
+                        val startPlanned = rememberStarter({ screen = Screen.CAMERA }, { cameraVm.engine.start() }) {
+                            val id = when (captureMode) {
+                                CaptureMode.LONG_EXPOS -> plan.createAstro()
+                                CaptureMode.STARTRAIL -> plan.createTrail()
+                                CaptureMode.TIMELAPSE -> plan.createLapse()
+                                null -> error("Choose a capture mode first")
+                            }
+                            cameraVm.engine.stop()
+                            id
+                        }
                         val sessions by plan.sessions.collectAsState()
                         val interrupted = if (recoveryDismissed) null else SessionRecovery.selectInterruptedSession(sessions, SessionHub.running)
                         BackHandler(enabled = screen != Screen.CAMERA) { screen = Screen.CAMERA }
                         when (screen) {
-                            Screen.CAMERA -> CameraScreen(viewModel<CameraViewModel>()) { screen = it }
+                            Screen.CAMERA -> CameraScreen(
+                                cameraVm, captureMode, startPlanned, { captureMode = null },
+                            ) { screen = it }
                             Screen.ABOUT -> AboutScreen { screen = Screen.CAMERA }
-                            Screen.GALLERY -> GalleryScreen { screen = Screen.CAMERA }
+                            Screen.GALLERY -> GalleryScreen({ screen = Screen.CAMERA }, { screen = Screen.STACKING })
                             Screen.HARDWARE -> ProbeScreen(viewModel<ProbeViewModel>()) { screen = Screen.CAMERA }
-                            Screen.ASTRO -> AstroCaptureScreen(plan, { screen = Screen.CAMERA }, { screen = Screen.SESSIONS })
+                            Screen.LONG_EXPOS -> AstroCaptureScreen(plan, { screen = Screen.CAMERA }) {
+                                captureMode = CaptureMode.LONG_EXPOS; screen = Screen.CAMERA
+                            }
                             Screen.OBSERVATORY -> ObservatoryScreen(obs, { screen = Screen.CAMERA }) {
                                 SessionSelection.id = it
                                 screen = Screen.SESSIONS
                             }
                             Screen.SESSIONS -> SessionScreen(plan) { screen = Screen.CAMERA }
                             Screen.STACKING -> StackingScreen(plan, proc, { screen = Screen.CAMERA }, { screen = Screen.GALLERY })
-                            Screen.STARTRAIL -> StartrailScreen(plan, proc, { screen = Screen.CAMERA }, { screen = Screen.SESSIONS })
-                            Screen.TIMELAPSE -> TimelapseScreen(plan, proc, { screen = Screen.CAMERA }, { screen = Screen.SESSIONS })
+                            Screen.STARTRAIL -> StartrailScreen(plan, proc, { screen = Screen.CAMERA }) {
+                                captureMode = CaptureMode.STARTRAIL; screen = Screen.CAMERA
+                            }
+                            Screen.TIMELAPSE -> TimelapseScreen(plan, proc, { screen = Screen.CAMERA }) {
+                                captureMode = CaptureMode.TIMELAPSE; screen = Screen.CAMERA
+                            }
                         }
                         interrupted?.let { s ->
                             AlertDialog(

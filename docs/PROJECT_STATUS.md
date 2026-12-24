@@ -62,3 +62,7 @@ The expanded Observatory plot and feature screen insets build successfully and u
 ## Log folder verification
 
 New logs and hardware reports are grouped in category subfolders. Gallery also groups legacy files without moving them. Local Gradle 8.9 debug build and unit tests passed. Device verification remains pending. See [log folder handoff](handoffs/2026-12-23-codex-log-folders.md).
+
+## Camera session interface
+
+Long Expos, Star trail and Timelapse return to Camera with settings ready; the main shutter starts capture. A scrollable overlay shows frame counts, shutter and wait progress, and the task finish estimate. Gallery groups photos by folder and opens Stacking. The session camera attempts to provide a live preview while preserving capture streams. Device verification of stream combinations and the new layout remains pending. See [the handoff](handoffs/2026-12-24-codex-live-session-camera-ui.md).

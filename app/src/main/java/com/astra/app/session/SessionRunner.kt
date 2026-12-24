@@ -1,6 +1,7 @@
 package com.astra.app.session
 
 import android.content.Context
+import android.graphics.SurfaceTexture
 import android.os.PowerManager
 import com.astra.app.astro.Astro
 import com.astra.app.camera.CameraEngine
@@ -33,6 +34,7 @@ class StopSession(val reason: String, val state: String) : Exception(reason)
 
 data class RunnerUi(
     val sessionId: Long = 0,
+    val serviceActive: Boolean = false,
     val name: String = "",
     val state: String = "IDLE",             // IDLE | RUNNING | PAUSED | DONE | CANCELED | FAILED | STOPPED
     val taskTitle: String = "",
@@ -41,6 +43,11 @@ data class RunnerUi(
     val framesDone: Int = 0,
     val framesPlanned: Int = 0,
     val nextAtMs: Long = 0,
+    val waitStartAtMs: Long = 0,
+    val taskEndAtMs: Long = 0,
+    val captureStartAtMs: Long = 0,
+    val captureEndAtMs: Long = 0,
+    val previewUnavailable: Boolean = false,
     val status: String = "",
     val warning: String = "",
     val freeGb: Float = 0f,
@@ -71,6 +78,8 @@ class SessionRunner(private val app: Context, private val sessionId: Long) {
     private val db = AstraDb.get(app)
     private val guard = ResourceGuard(app)
     private var engine: CameraEngine? = null
+    private val previewLock = Any()
+    private var previewTexture: SurfaceTexture? = null
     @Volatile var pauseReq = false
     @Volatile var cancelReq = false
     private var guardPaused = false
@@ -83,6 +92,21 @@ class SessionRunner(private val app: Context, private val sessionId: Long) {
     private var lastBeat = 0L
 
     private fun eng(): CameraEngine = engine ?: throw StopSession("camera not running", "FAILED")
+
+    fun attachPreview(texture: SurfaceTexture) = synchronized(previewLock) {
+        previewTexture = texture
+        ui { it.copy(previewUnavailable = false) }
+        engine?.attachPreview(texture)
+        Unit
+    }
+
+    fun detachPreview(texture: SurfaceTexture) = synchronized(previewLock) {
+        if (previewTexture === texture) {
+            previewTexture = null
+            engine?.detachPreview(texture)
+        }
+        Unit
+    }
     private fun now() = System.currentTimeMillis()
 
     private fun ui(change: (RunnerUi) -> RunnerUi) { SessionHub.ui.update(change) }
@@ -123,12 +147,12 @@ class SessionRunner(private val app: Context, private val sessionId: Long) {
     }
 
     private suspend fun waitUntil(ms: Long, label: String) {
-        ui { it.copy(nextAtMs = ms, status = label) }
+        ui { it.copy(nextAtMs = ms, waitStartAtMs = now(), status = label) }
         while (now() < ms) {
             checkpoint()
             delay(min(1000L, max(50L, ms - now())))
         }
-        ui { it.copy(nextAtMs = 0) }
+        ui { it.copy(nextAtMs = 0, waitStartAtMs = 0) }
     }
 
     // ------------------------------------------------------------------------------------------ main
@@ -153,21 +177,29 @@ class SessionRunner(private val app: Context, private val sessionId: Long) {
         wake = app.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ASTRA:session")
             .apply { setReferenceCounted(false); acquire(12 * 3600_000L) }
         val tasks = db.tasks().forSession(sessionId)
-        ui { RunnerUi(sessionId = sessionId, name = s0.name, state = "RUNNING", taskCount = tasks.size) }
+        ui { RunnerUi(sessionId = sessionId, serviceActive = true, name = s0.name, state = "RUNNING", taskCount = tasks.size) }
         setState("RUNNING")
         var finalState = "DONE"
         var finalMsg = ""
         try {
             val e = CameraEngine(app, meta.cameraId)
-            engine = e
-            e.startHeadless()
+            e.previewConfigured = { available ->
+                synchronized(previewLock) {
+                    if (previewTexture != null) ui { it.copy(previewUnavailable = !available) }
+                }
+            }
+            synchronized(previewLock) {
+                engine = e
+                e.startHeadless()
+                previewTexture?.let(e::attachPreview)
+            }
             if (!e.awaitReady(20_000)) throw StopSession("Camera not available: ${e.state.value.error ?: "timeout"}. Open ASTRA and press Resume.", "PAUSED")
             log("Camera ready. JPEG stream: ${e.state.value.jpegSupported}")
             delay(1500) // warm-up of the pipeline
             var startDelayPending = tasks.none { it.framesDone > 0 }
             for ((i, t0) in tasks.withIndex()) {
                 var t = t0
-                ui { it.copy(taskIndex = i + 1, taskTitle = t.title, framesDone = t.framesDone, framesPlanned = t.framesPlanned) }
+                ui { it.copy(taskIndex = i + 1, taskTitle = t.title, framesDone = t.framesDone, framesPlanned = t.framesPlanned, taskEndAtMs = t.endMs) }
                 if (SessionRecovery.shouldSkipTaskOnResume(t.enabled, t.state, t.kind, t.endMs, now())) {
                     if (t.enabled && t.state != "DONE" && t.state != "SKIPPED") {
                         t = t.copy(state = "SKIPPED", message = "its time window had already passed"); db.tasks().update(t)
@@ -211,8 +243,11 @@ class SessionRunner(private val app: Context, private val sessionId: Long) {
         } finally {
             AstraPrefs.activeSessionId = 0L
             withContext(NonCancellable) {
-                runCatching { engine?.stop() }
-                engine = null
+                synchronized(previewLock) {
+                    runCatching { engine?.stop() }
+                    engine = null
+                    previewTexture = null
+                }
                 runCatching { wake?.release() }
                 val fs = finalState
                 setState(fs, finalMsg)
@@ -235,10 +270,15 @@ class SessionRunner(private val app: Context, private val sessionId: Long) {
         while (true) {
             checkpoint()
             val e = eng()
-            val wantJpeg = jpeg && e.state.value.jpegSupported
+            if (!e.awaitReady(20_000)) throw StopSession("Camera did not become ready: ${e.state.value.error ?: "timeout"}", "FAILED")
+            if (jpeg && !e.state.value.jpegSupported) throw StopSession("JPEG capture is unavailable with this camera configuration", "FAILED")
+            val wantJpeg = jpeg
             try {
                 e.update(st)
+                val startedAt = now()
+                ui { it.copy(captureStartAtMs = startedAt, captureEndAtMs = startedAt + (st.exposureNs / 1_000_000L).coerceAtLeast(1L), status = label) }
                 val f = e.captureSession(st, raw, wantJpeg, if (save) session?.folder else null, base, analyzeRaw, luma, label)
+                ui { it.copy(captureStartAtMs = 0, captureEndAtMs = 0) }
                 consecutiveErrors = 0
                 return f
             } catch (ex: CancellationException) {
@@ -247,6 +287,7 @@ class SessionRunner(private val app: Context, private val sessionId: Long) {
                 throw ex
             } catch (ex: Exception) {
                 consecutiveErrors++
+                ui { it.copy(captureStartAtMs = 0, captureEndAtMs = 0) }
                 log("Capture error ($consecutiveErrors): ${ex.message}")
                 if (consecutiveErrors >= 5) throw StopSession("Capture errors persist: ${ex.message}", "FAILED")
                 attempt++
@@ -300,6 +341,10 @@ class SessionRunner(private val app: Context, private val sessionId: Long) {
         }
         t = t.copy(framesDone = i, framesPlanned = planned)
         db.tasks().update(t)
+        fun estimatedEnd(): Long = if (t.endMs > 0) t.endMs else if (planned > 0) {
+            now() + (planned - i).coerceAtLeast(0).toLong() * max(p.intervalMs, exp / 1_000_000L + 200L)
+        } else 0L
+        ui { it.copy(framesDone = i, framesPlanned = planned, taskEndAtMs = estimatedEnd()) }
         val perFrame = (if (wantRaw) com.astra.app.session.StorageEstimate.rawBytes(meta.rawW, meta.rawH) else 0L) +
             (if (wantJpeg) com.astra.app.session.StorageEstimate.JPEG_BYTES else 0L)
         var nextAt = now()
@@ -320,7 +365,7 @@ class SessionRunner(private val app: Context, private val sessionId: Long) {
                 if (ev == 0f) lastStats = f
                 i++
                 t = t.copy(framesDone = i, framesPlanned = planned)
-                ui { it.copy(framesDone = i, framesPlanned = planned, status = "Capturing ${t.title}") }
+                ui { it.copy(framesDone = i, framesPlanned = planned, taskEndAtMs = estimatedEnd(), status = "Capturing ${t.title}") }
                 db.tasks().update(t)
             }
             val rs = lastStats?.rawStats
