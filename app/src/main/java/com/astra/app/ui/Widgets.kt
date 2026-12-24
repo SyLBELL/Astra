@@ -1,6 +1,13 @@
 package com.astra.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -45,11 +52,19 @@ import kotlinx.coroutines.launch
 val LocalFeatureSheet = staticCompositionLocalOf { false }
 
 @Composable
-fun FeatureSheet(title: String, onClose: () -> Unit, content: @Composable () -> Unit) {
+fun FeatureSheet(visible: Boolean, title: String, onClose: () -> Unit, content: @Composable () -> Unit) {
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-        Box(Modifier.fillMaxSize().background(Color(0x44000000)).clickable(onClick = onClose))
+        val panelHeight = maxHeight * 0.88f
+        AnimatedVisibility(visible, modifier = Modifier.align(Alignment.Center), enter = fadeIn(tween(180)), exit = fadeOut(tween(160))) {
+            Box(Modifier.fillMaxSize().background(Color(0x44000000)).clickable(onClick = onClose))
+        }
+        AnimatedVisibility(
+            visible, modifier = Modifier.align(Alignment.BottomCenter),
+            enter = slideInVertically(tween(230, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(160)),
+            exit = slideOutVertically(tween(190, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(150)),
+        ) {
         Column(
-            Modifier.fillMaxWidth().heightIn(max = maxHeight * 0.88f)
+            Modifier.fillMaxWidth().heightIn(max = panelHeight)
                 .padding(horizontal = 8.dp, vertical = 6.dp).glassPanel()
                 .clickable { },
         ) {
@@ -58,6 +73,7 @@ fun FeatureSheet(title: String, onClose: () -> Unit, content: @Composable () -> 
                 TextButton(onClick = onClose) { Text("Close") }
             }
             CompositionLocalProvider(LocalFeatureSheet provides true) { content() }
+        }
         }
     }
 }

@@ -1,6 +1,6 @@
 # Panduan fitur ASTRA
 
-Pengaturan fitur dibuka sebagai panel di atas kamera. Gulir panel untuk melihat semua pilihan dan pilih Close untuk kembali. Setelah memilih Use settings, tekan shutter utama untuk memulai. Shutter dan ISO mengikuti pengaturan capture dan terkunci selama mode dipilih. Focus tetap dapat disesuaikan jika kamera mendukung fokus manual. Saat sesi berjalan, panel kecil menampilkan progres dan estimasi dalam menit. Abort session and stop menghentikan sesi sambil mempertahankan frame yang sudah disimpan.
+Pengaturan fitur dibuka sebagai panel yang naik dari bawah kamera. Gulir panel untuk melihat semua pilihan dan pilih Close untuk menutupnya. Setelah memilih Use settings, tekan shutter utama untuk memulai. Exit sessions membatalkan pilihan mode sebelum capture. Shutter dan ISO mengikuti pengaturan capture dan terkunci selama mode dipilih. Focus tetap dapat disesuaikan jika kamera mendukung fokus manual. Saat sesi berjalan, panel kecil menampilkan progres dan estimasi dalam menit. Tombol Abort session and stop menghentikan sesi sambil mempertahankan frame yang sudah disimpan.
 
 Grafik Observatory menampilkan garis hijau untuk waktu ponsel saat berada dalam rentang tanggal grafik. Latar biru menunjukkan siang, ungu menunjukkan senja, dan biru gelap menunjukkan malam astronomi. Label di bawah grafik menunjukkan waktu lokal.
 
@@ -30,7 +30,7 @@ Log baru disimpan di Download/ASTRA experimental log/ dalam subfolder kategori. 
 
 Buka Long Expos dari bar fitur. Pilih preset atau Custom, lalu atur Shutter, ISO, Interval, Frames dan Format. Pilih metode stacking untuk pemrosesan berikutnya. Bracketing menambahkan exposure −1 EV dan +1 EV pada setiap interval.
 
-Atur Darks, Bias dan Flats jika diperlukan. Darks dan bias membutuhkan lensa tertutup, sedangkan flats membutuhkan permukaan terang merata. Atur jadwal dan target, baca Check, lalu pilih Use Long Expos settings. Di Camera, tekan shutter utama untuk memulai. Overlay menampilkan jumlah frame, progres shutter, jeda antarframe, serta sisa waktu task. Clear kembali ke pengambilan satu foto. Pemrosesan otomatis dapat diaktifkan.
+Atur Darks, Bias dan Flats jika diperlukan. Darks dan bias membutuhkan lensa tertutup, sedangkan flats membutuhkan permukaan terang merata. Atur jadwal dan target, baca Check, lalu pilih Use Long Expos settings. Di Camera, tekan shutter utama untuk memulai. Overlay menampilkan jumlah frame, progres shutter, jeda antarframe, serta sisa waktu task. Exit sessions kembali ke pengambilan satu foto. Pemrosesan otomatis dapat diaktifkan.
 
 ## Observatory
 

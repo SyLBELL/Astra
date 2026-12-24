@@ -9,6 +9,13 @@ import android.hardware.SensorManager
 import android.os.SystemClock
 import android.view.Surface
 import android.view.TextureView
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,6 +25,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,6 +40,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -210,7 +220,6 @@ fun CameraScreen(
         vm.update(force = exposureFixed) { change(if (exposureFixed) it.copy(focusLocked = false) else it) }
         if (sessionActive) SessionHub.runner?.setFocus(vm.settings.value.focusDiopters)
     }
-    val (pvExp, pvIso) = engine.previewParams(s)
     val sIdx = Stops.nearestIdx(shutterStops, s.exposureNs)
     val iIdx = Stops.nearestIdxI(isoStops, s.iso)
     val focusT = if (lim.minFocusDiopters > 0f) sqrt(s.focusDiopters / lim.minFocusDiopters).coerceIn(0f, 1f) else 0f
@@ -332,21 +341,6 @@ fun CameraScreen(
                         }
                     }
 
-                    // Exposure readout stays over the preview.
-                    Column(Modifier.align(Alignment.TopStart).padding(8.dp)) {
-                        Text(
-                            (if (sessionActive && session.exposureNs > 0) "${fmtShutter(session.exposureNs)}  ISO ${session.iso}"
-                            else if (s.autoExposure) "Auto exposure" else "${fmtShutter(s.exposureNs)}  ISO ${s.iso}") + "  f/${lim.aperture ?: "?"}",
-                            fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall,
-                        )
-                        if (!s.autoExposure && pvExp < s.exposureNs) {
-                            Text(
-                                "night preview ${fmtShutter(pvExp)} ISO $pvIso",
-                                color = AstraColors.Amber, style = MaterialTheme.typography.labelSmall,
-                            )
-                        }
-                    }
-
                     if (!sessionActive && captureMode != null) {
                         Column(
                             Modifier.align(Alignment.TopEnd).padding(8.dp).clip(RoundedCornerShape(8.dp))
@@ -355,7 +349,10 @@ fun CameraScreen(
                         ) {
                             Text("${captureMode.label} ready", color = AstraColors.Amber, style = MaterialTheme.typography.labelMedium)
                             Text("Tap shutter to start", color = AstraColors.Ink, style = MaterialTheme.typography.labelSmall)
-                            Text("Clear", Modifier.clickable(onClick = onClearCaptureMode).padding(top = 4.dp), color = AstraColors.Dim, style = MaterialTheme.typography.labelSmall)
+                            OutlinedButton(
+                                onClick = onClearCaptureMode, shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            ) { Text("Exit sessions", style = MaterialTheme.typography.labelMedium) }
                         }
                     }
 
@@ -409,26 +406,32 @@ fun CameraScreen(
                         }
                     }
 
-                    if (sessionActive) {
+                    SessionVisibility(sessionActive, Modifier.align(Alignment.BottomCenter)) {
                         var sessionNow by remember { mutableLongStateOf(System.currentTimeMillis()) }
-                        LaunchedEffect(session.sessionId, sessionActive) {
-                            while (sessionActive) { sessionNow = System.currentTimeMillis(); delay(250) }
+                        LaunchedEffect(session.sessionId, sessionActive, session.captureEndAtMs) {
+                            while (sessionActive) {
+                                sessionNow = System.currentTimeMillis()
+                                delay(if (session.captureEndAtMs > 0) 100 else 1000)
+                            }
                         }
                         val exposureLeftMs = (session.captureEndAtMs - sessionNow).coerceAtLeast(0L)
                         val exposureTotalMs = (session.captureEndAtMs - session.captureStartAtMs).coerceAtLeast(1L)
                         val exposureProgress = if (session.captureEndAtMs > 0) 1f - exposureLeftMs.toFloat() / exposureTotalMs else 0f
                         val taskLeftMs = (session.taskEndAtMs - sessionNow).coerceAtLeast(0L)
                         Column(
-                            Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(max = 145.dp)
+                            Modifier.fillMaxWidth().heightIn(max = 145.dp)
                                 .padding(horizontal = 8.dp, vertical = 6.dp).glassPanel(16)
                                 .verticalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 6.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Text(session.name.ifBlank { "Starting session" }, Modifier.weight(1f), color = AstraColors.Ink, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                androidx.compose.material3.TextButton(onClick = { SessionService.send(view.context, SessionService.ACTION_CANCEL) }) {
-                                    Text("Abort session and stop", color = AstraColors.Red, style = MaterialTheme.typography.labelSmall)
-                                }
+                                Button(
+                                    onClick = { SessionService.send(view.context, SessionService.ACTION_CANCEL) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF9D343C), contentColor = Color.White),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                ) { Text("Abort session and stop", style = MaterialTheme.typography.labelSmall) }
                             }
                             Text(if (session.framesPlanned > 0) "Frames ${session.framesDone}/${session.framesPlanned}" else "Frames ${session.framesDone}",
                                 color = AstraColors.Ink, style = MaterialTheme.typography.labelMedium)
@@ -566,6 +569,15 @@ fun CameraScreen(
             }
         }
     }
+}
+
+@Composable
+private fun SessionVisibility(visible: Boolean, modifier: Modifier, content: @Composable () -> Unit) {
+    AnimatedVisibility(
+        visible = visible, modifier = modifier,
+        enter = slideInVertically(tween(230, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(160)),
+        exit = slideOutVertically(tween(190, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(150)),
+    ) { content() }
 }
 
 // ====================================================================== building blocks

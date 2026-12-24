@@ -77,7 +77,7 @@ fun SessionScreen(vm: PlanViewModel, onBack: () -> Unit) {
         if (!ignoring) Section("Reliability") {
             Text("For all-night sessions, exempt ASTRA from battery optimisation so Android does not stop it, and keep the phone charging.", style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = {
-                ctx.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}")))
+                ctx.requestBatteryExemption()
             }) { Text("Allow background use") }
         }
         if (sessions.isEmpty()) Text("No sessions yet. Create one from Long Expos, Star trail, Timelapse or Observatory.", color = AstraColors.Dim)

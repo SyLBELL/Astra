@@ -1,5 +1,9 @@
 # Project status
 
+## Session panel motion
+
+Feature panels and session progress slide up from the bottom and close downward. Session actions use visible buttons, and the camera preview no longer repeats exposure values. The transition keeps the live camera texture outside a full-screen blur layer. Motion and touch behavior on Infinix remain unverified. See [the handoff](handoffs/2026-12-24-codex-session-panel-motion.md).
+
 ## Camera interface refresh
 
 The camera now keeps feature settings in scrollable translucent panels. Planned exposure values appear in the camera controls, manual focus can be adjusted during supported capture tasks, and the session overlay offers an abort control and a minute estimate. Observatory plots local time and distinguishes daylight, twilight and astronomical night. Gallery uses the camera safe area. Device checks for layout, blur, focus and session interruption remain pending. See [the handoff](handoffs/2026-12-24-codex-glass-camera.md).
@@ -70,3 +74,7 @@ New logs and hardware reports are grouped in category subfolders. Gallery also g
 ## Camera session interface
 
 Long Expos, Star trail and Timelapse return to Camera with settings ready; the main shutter starts capture. A scrollable overlay shows frame counts, shutter and wait progress, and the task finish estimate. Gallery groups photos by folder and opens Stacking. The session camera attempts to provide a live preview while preserving capture streams. Device verification of stream combinations and the new layout remains pending. See [the handoff](handoffs/2026-12-24-codex-live-session-camera-ui.md).
+
+## First-run permissions
+
+A setup screen exposes camera, notification, location and battery exemption status on first launch. Camera access is required; other choices can be revisited from About. System settings remain user controlled. Device verification is pending. See [handoff](handoffs/2026-12-24-codex-permission-setup.md).

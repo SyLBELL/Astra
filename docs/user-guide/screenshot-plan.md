@@ -26,6 +26,8 @@ Ambil setelah Infinix tersedia. Gunakan orientasi potret, hindari informasi loka
 | 20 | 20-camera-sheet.png | Camera | Panel Long Expos terbuka di atas preview |
 | 21 | 21-session-controls.png | Camera | ISO dan shutter terkunci, fokus tersedia, tombol Abort terlihat saat capture yang diizinkan |
 | 22 | 22-observatory-time.png | Observatory | Garis waktu ponsel, label jam, dan warna siang/senja/malam |
+| 23 | 23-session-actions.png | Camera | Exit sessions sebelum capture dan tombol Abort session and stop saat sesi berjalan |
+| 24 | 24-permission-setup.png | Set up ASTRA | Status izin pada pembukaan pertama, tanpa mengubah izin perangkat hanya untuk screenshot |
 
 Simpan gambar yang sudah diperiksa di docs/user-guide/images/. Tambahkan gambar ke halaman terkait setelah pengambilan. Jika layar panjang, ambil beberapa bagian dengan akhiran -a, -b. Lewati layar yang memerlukan data yang belum tersedia dan catat alasannya.
 
