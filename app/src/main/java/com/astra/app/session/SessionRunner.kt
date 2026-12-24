@@ -487,7 +487,9 @@ class SessionRunner(private val app: Context, private val sessionId: Long) {
             log("Resumed '${t.title}' at frame $i (%.3f s, ISO $iso)".format(exp / 1e9))
         }
         ctl?.start(exp, iso)
-        fun luxAt(ms: Long): Double? = if (haveLoc) SceneModel.lux(Astro.sunAlt(ms, lat, lon)) else null
+        // The Milky Way preset uses a stable night target even without location.
+        fun luxAt(ms: Long): Double? = if (p.preset == "MILKY_WAY") 0.0008
+            else if (haveLoc) SceneModel.lux(Astro.sunAlt(ms, lat, lon)) else null
         val planned = framesPlanned(0, t.startMs, t.endMs, p.intervalMs)
         t = t.copy(framesDone = i, framesPlanned = planned)
         db.tasks().update(t)

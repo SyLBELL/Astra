@@ -30,6 +30,8 @@ Log baru disimpan di Download/ASTRA experimental log/ dalam subfolder kategori. 
 
 Buka Long Expos dari bar fitur. Pilih preset atau Custom, lalu atur Shutter, ISO, Interval, Frames dan Format. Pilih metode stacking untuk pemrosesan berikutnya. Bracketing menambahkan exposure −1 EV dan +1 EV pada setiap interval.
 
+Shutter dapat dipilih hingga 1/4000 detik apabila didukung Camera2. Gunakan tombol minus untuk durasi lebih singkat dan plus untuk durasi lebih panjang.
+
 Atur Darks, Bias dan Flats jika diperlukan. Darks dan bias membutuhkan lensa tertutup, sedangkan flats membutuhkan permukaan terang merata. Atur jadwal dan target, baca Check, lalu pilih Use Long Expos settings. Di Camera, tekan shutter utama untuk memulai. Overlay menampilkan jumlah frame, progres shutter, jeda antarframe, serta sisa waktu task. Exit sessions kembali ke pengambilan satu foto. Pemrosesan otomatis dapat diaktifkan.
 
 ## Observatory
@@ -46,7 +48,9 @@ Pada Build a startrail image, pilih sesi dan metode blend. Opsi stabilisasi, hot
 
 ## Timelapse
 
-Pilih Manual, Sunset to night, Night to sunrise atau Custom adaptive. Mode Manual memakai exposure tetap. Mode adaptif menyediakan batas exposure dan pilihan white balance. Atur interval, durasi, resolusi, frame rate dan codec video.
+Pilih Manual, Sunset to night, Night to sunrise, Custom adaptive atau Milky Way. Mode Manual memakai exposure tetap. Mode adaptif menyediakan batas exposure dan pilihan white balance. Atur interval, durasi, resolusi, frame rate dan codec video.
+
+Milky Way memakai batas shutter awal berdasarkan perkiraan optik jika tersedia, maksimal 8 detik, interval minimal 12 detik, white balance daylight dan penyesuaian exposure lambat. Atur fokus pada bintang terang sebelum mulai. Periksa hasil untuk jejak bintang dan clipping. Untuk grading lebih luas, aktifkan Keep RAW as well jika kamera mendukung RAW dan ruang cukup. Video saat ini dirender dari JPEG, sehingga opsi ini menyimpan DNG terpisah untuk grading eksternal.
 
 Use Timelapse settings kembali ke Camera. Tekan shutter utama untuk memulai dan melihat overlay progres. Render a video from captured frames dapat digunakan untuk sesi yang memiliki sedikitnya dua frame. Deflicker membantu meratakan perubahan terang antarfoto.
 

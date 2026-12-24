@@ -78,3 +78,11 @@ Long Expos, Star trail and Timelapse return to Camera with settings ready; the m
 ## First-run permissions
 
 A setup screen exposes camera, notification, location and battery exemption status on first launch. Camera access is required; other choices can be revisited from About. System settings remain user controlled. Device verification is pending. See [handoff](handoffs/2026-12-24-codex-permission-setup.md).
+
+## Milky Way timelapse preset
+
+A configurable night-sky preset uses a conservative shutter cap and a stable night exposure target. The local debug build and unit tests passed. Device and sky validation remain pending. Video rendering currently uses JPEG frames; optional DNG capture is separate. See [handoff](handoffs/2026-12-24-codex-milky-way.md).
+
+## Long Expos shutter range
+
+Long Expos exposes the hardware-supported shutter stops down to 1/4000 s. The local debug build and unit tests passed. Device capture verification remains pending. See [handoff](handoffs/2026-12-24-codex-long-expos-shutter.md).
