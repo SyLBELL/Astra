@@ -16,6 +16,8 @@ Di bawah preview, ketuk Grid untuk garis komposisi, Peak untuk penanda ketajaman
 
 ## Focus dan Check
 
+Saat memilih Focus atau Check, dua baris menu di bawah preview diganti panel sesuai mode agar preview tetap terlihat. Pilih Shoot untuk mengembalikan menu Grid dan navigasi fitur.
+
 Pilih Focus untuk melihat bantuan fokus. Auto sweep mencari posisi fokus melalui pengukuran, Infinity memilih posisi infinity, dan Reset menghapus riwayat penilaian fokus. Posisi infinity perlu diperiksa pada bintang nyata.
 
 Pilih Check untuk Test frame atau Linearity. Jika rekomendasi tersedia, Apply menerapkannya. Linearity memerlukan beberapa exposure dan waktu lebih lama.

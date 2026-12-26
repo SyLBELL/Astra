@@ -86,3 +86,7 @@ A configurable night-sky preset uses a conservative shutter cap and a stable nig
 ## Long Expos shutter range
 
 Long Expos exposes the hardware-supported shutter stops down to 1/4000 s. The local debug build and unit tests passed. Device capture verification remains pending. See [handoff](handoffs/2026-12-24-codex-long-expos-shutter.md).
+
+## Focus and Check panels
+
+Focus and Check replace the two camera navigation rows with compact diagnostic panels below the preview. The local debug build and unit tests passed. Device layout verification remains pending. See [handoff](handoffs/2026-12-24-codex-focus-check-panels.md).
