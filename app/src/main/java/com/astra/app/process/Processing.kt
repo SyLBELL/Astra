@@ -114,7 +114,7 @@ object Processing {
     private suspend fun fingerprint(frames: List<FrameEntity>, files: Files): String? {
         var total = 0L
         for (f in frames) total += files.readable(f.rawPath ?: return null)?.length() ?: return null
-        return "${frames.size}:$total"
+        return "${frames.size}:$total:${frames.joinToString(",") { it.rawPath.orEmpty() }.hashCode()}"
     }
 
     private suspend fun master(
@@ -142,7 +142,18 @@ object Processing {
         val geom = meta.geom()
         var dark = ""; var bias = ""; var flat = ""
         if (o.useBias) bias = master(ctx, db, s.id, 1, "B", wd, meta, files, log, "")
-        if (o.useDark) dark = master(ctx, db, s.id, 0, "D", wd, meta, files, log, "")
+        if (o.useDark) {
+            val darkId = if (o.libraryDarkSessionId != 0L) {
+                val entry = com.astra.app.field.DarkLibrary.entries(ctx).firstOrNull { it.sessionId == o.libraryDarkSessionId }
+                    ?: return ProcResult(false, "Selected dark library entry is unavailable.")
+                if (!com.astra.app.field.DarkLibrary.compatible(entry, meta, lights))
+                    return ProcResult(false, "Dark library camera, geometry, ISO or exposure does not match these lights.")
+                entry.sessionId
+            } else s.id
+            dark = master(ctx, db, darkId, 0, "D", wd, meta, files, log, "")
+            if (o.libraryDarkSessionId != 0L && dark.isEmpty())
+                return ProcResult(false, "Could not build the selected dark library master. Check that its RAW files are available.")
+        }
         if (o.useFlat) flat = master(ctx, db, s.id, 2, "F", wd, meta, files, log, bias)
         log.log("Calibration: dark=${dark.isNotEmpty()} bias=${bias.isNotEmpty()} flat=${flat.isNotEmpty()}")
         val paths = lights.map { files.readable(it.rawPath!!)?.path ?: return ProcResult(false, "Cannot read ${it.rawPath}") }.toTypedArray()

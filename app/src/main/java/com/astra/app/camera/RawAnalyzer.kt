@@ -15,6 +15,7 @@ class RawStats(
     val roundness: Float?,
     /** Median elongation (major minus minor FWHM) in sensor pixels. */
     val trailPx: Float?,
+    val positions: List<Pair<Float, Float>> = emptyList(),
 )
 
 class FrameReport(
@@ -80,6 +81,7 @@ class RawAnalyzer(private val black: Float, private val white: Float) {
             hfrPx = med(good.map { it.hfr })?.times(2f),
             roundness = med(good.map { it.sigmaMinor / it.sigmaMajor }),
             trailPx = if (good.size >= 3) med(good.map { (it.sigmaMajor - it.sigmaMinor) * 2.355f * 2f }) else null,
+            positions = good.sortedByDescending { it.peak }.take(15).map { it.x / bw to it.y / bh },
         )
     }
 }

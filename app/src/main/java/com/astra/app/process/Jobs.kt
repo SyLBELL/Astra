@@ -5,6 +5,7 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 data class StackOpts(
+    val libraryDarkSessionId: Long = 0L,
     val method: Int = 2,            // 0 average, 1 median, 2 sigma clipping, 3 weighted average, 4 maximum
     val kappa: Float = 3f,
     val iterations: Int = 1,

@@ -8,6 +8,7 @@ import com.astra.app.data.AstraPrefs
 class AstraApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        com.astra.app.field.FieldSettings.init(this)
         AstraPrefs.init(this)
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CH_SESSION, "Capture sessions", NotificationManager.IMPORTANCE_LOW))

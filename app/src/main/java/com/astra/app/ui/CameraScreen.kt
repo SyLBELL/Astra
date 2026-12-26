@@ -269,6 +269,9 @@ fun CameraScreen(
                             Modifier.align(Alignment.Center).padding(16.dp), color = AstraColors.Amber, textAlign = TextAlign.Center,
                         )
                     }
+                    if (com.astra.app.field.FieldSettings.nightVision) {
+                        Box(Modifier.fillMaxSize().background(Color(0x990F0000)))
+                    }
                     Canvas(Modifier.fillMaxSize()) {
                         val rot = engine.sensorOrientation
                         if (showGrid) {
@@ -480,6 +483,7 @@ fun CameraScreen(
                             FeatureAction("Observatory") { onNavigate(Screen.OBSERVATORY) },
                             FeatureAction("Camera controls") { onNavigate(Screen.CONTROLS) },
                             FeatureAction("Hardware profiles") { onNavigate(Screen.HARDWARE) },
+                            FeatureAction("Field tools") { onNavigate(Screen.FIELD_TOOLS) },
                             FeatureAction("About") { onNavigate(Screen.ABOUT) },
 
                         ),
@@ -696,8 +700,8 @@ private fun FocusPanel(f: FocusUi, zoom: Float, vm: CameraViewModel, sessionActi
         if (f.sweeping) LinearProgressIndicator(Modifier.fillMaxWidth())
         else Text(
             f.message ?: "Sharpness %.0f%% · best %s".format(f.quality * 100, f.bestDiopters?.let { "%.3f D".format(it) } ?: "--"),
+            modifier = Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
             color = AstraColors.Dim, style = MaterialTheme.typography.labelSmall,
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
     }
 }

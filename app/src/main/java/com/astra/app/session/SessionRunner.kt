@@ -18,6 +18,9 @@ import com.astra.app.astro.SkyQuality
 import com.astra.app.device.ExperimentLog
 import com.astra.app.device.RunLog
 import com.astra.app.device.readDeviceInfo
+import com.astra.app.field.CaptureQualityGuard
+import com.astra.app.field.FieldSettings
+import com.astra.app.field.QualityEvents
 import com.astra.app.process.ProcessScheduler
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -35,6 +38,7 @@ class StopSession(val reason: String, val state: String) : Exception(reason)
 data class RunnerUi(
     val sessionId: Long = 0,
     val serviceActive: Boolean = false,
+    val shooting: Boolean = false,
     val name: String = "",
     val state: String = "IDLE",             // IDLE | RUNNING | PAUSED | DONE | CANCELED | FAILED | STOPPED
     val taskTitle: String = "",
@@ -231,6 +235,7 @@ class SessionRunner(private val app: Context, private val sessionId: Long) {
                 }
                 t = t.copy(state = "RUNNING"); db.tasks().update(t)
                 log("Task started: ${t.title}")
+                ui { it.copy(shooting = t.kind in setOf("LIGHTS", "TIMELAPSE", "CALIB")) }
                 try {
                     t = when (t.kind) {
                         "LIGHTS" -> runLights(t)
@@ -245,6 +250,8 @@ class SessionRunner(private val app: Context, private val sessionId: Long) {
                 } catch (ex: StopSession) {
                     db.tasks().update(t.copy(state = if (ex.state == "FAILED") "FAILED" else "PLANNED", message = ex.reason))
                     throw ex
+                } finally {
+                    ui { it.copy(shooting = false) }
                 }
             }
         } catch (ex: StopSession) {
@@ -334,6 +341,17 @@ class SessionRunner(private val app: Context, private val sessionId: Long) {
         ui { it.copy(level = level, lastFrame = (f.rawPath ?: f.jpegPath ?: "").substringAfterLast('/'), exposureNs = exposureNs, iso = iso) }
     }
 
+    private fun inspectQuality(guard: CaptureQualityGuard, frame: SessionFrame) {
+        if (!FieldSettings.guardEnabled()) return
+        val sample = CaptureQualityGuard.sample(frame.rawStats, frame.luma, eng().rawRange) ?: return
+        val alert = guard.inspect(sample) ?: return
+        val message = "Capture guard: ${alert.reason}"
+        log(message)
+        QualityEvents.add(app, sessionId, message)
+        ui { it.copy(warning = message) }
+        if (FieldSettings.pauseEnabled()) pauseReq = true
+    }
+
     private fun framesPlanned(total: Int, startMs: Long, endMs: Long, intervalMs: Long): Int =
         if (total > 0) total else if (endMs > startMs && intervalMs > 0) ((endMs - max(startMs, now())) / intervalMs).toInt().coerceAtLeast(0) else 0
 
@@ -342,6 +360,7 @@ class SessionRunner(private val app: Context, private val sessionId: Long) {
     private suspend fun runLights(t0: TaskEntity): TaskEntity {
         var t = t0
         val p = AstraJson.decodeFromString<LightsParams>(t.paramsJson)
+        val qualityGuard = CaptureQualityGuard()
         val wantRaw = p.format != "JPEG"
         val wantJpeg = p.format != "RAW"
         var exp = p.exposureNs
@@ -378,10 +397,12 @@ class SessionRunner(private val app: Context, private val sessionId: Long) {
                 val e = (exp * 2.0.pow(ev.toDouble())).toLong().coerceIn(p.expMinNs.coerceAtMost(exp), max(p.expMaxNs, exp))
                 val st = ManualSettings(e, iso, p.focusDiopters, 1, 1f)
                 val code = if (ev == 0f) p.kindCode else "X"
-                val analyze = sky != null || (p.analyzeEvery > 0 && i % p.analyzeEvery == 0)
+                val guardOn = FieldSettings.guardEnabled()
+                val analyze = guardOn || sky != null || (p.analyzeEvery > 0 && i % p.analyzeEvery == 0)
                 val f = shoot(st, wantRaw, wantJpeg, "%s_%04d%s".format(code, i + 1, if (ev == 0f) "" else "_ev%+.0f".format(ev)),
-                    analyze && wantRaw, false, "Frame ${i + 1}")
+                    analyze && wantRaw, guardOn && !wantRaw, "Frame ${i + 1}")
                 record(t, i, code, f, e, iso)
+                if (ev == 0f) inspectQuality(qualityGuard, f)
                 if (ev == 0f) lastStats = f
                 i++
                 t = t.copy(framesDone = i, framesPlanned = planned)
@@ -471,6 +492,7 @@ class SessionRunner(private val app: Context, private val sessionId: Long) {
     private suspend fun runTimelapse(t0: TaskEntity): TaskEntity {
         var t = t0
         val p = AstraJson.decodeFromString<TimelapseParams>(t.paramsJson)
+        val qualityGuard = CaptureQualityGuard()
         val lat = meta.lat ?: AstraPrefs.lat
         val lon = meta.lon ?: AstraPrefs.lon
         val haveLoc = !lat.isNaN() && !lon.isNaN()
@@ -513,6 +535,7 @@ class SessionRunner(private val app: Context, private val sessionId: Long) {
             val st = ManualSettings(exp, iso, p.focusDiopters, awb, 1f)
             val f = shoot(st, p.keepRaw, true, "T_%05d".format(i + 1), false, true, "Timelapse ${i + 1}")
             record(t, i, "T", f, exp, iso)
+            inspectQuality(qualityGuard, f)
             i++
             t = t.copy(framesDone = i)
             ui { it.copy(framesDone = i, framesPlanned = planned, status = "Timelapse: %.3f s ISO %d".format(exp / 1e9, iso)) }

@@ -1,5 +1,17 @@
 # Project status
 
+## Field imaging tools
+
+The camera's Field tools panel adds a low-resolution live preview stack, offline plate solving, optional capture quality monitoring and pause, a star-only focus sweep, a dark-frame library, red night vision, a sensor-based target finder and session quality reports. Dark library sets reference existing RAWs and require matching camera geometry, ISO and exposure. Temperature matching is unavailable. Plate solving and pointing are experimental and require on-device checks under a real sky. Preview stacking is monochrome and does not replace RAW processing. See the [field tools handoff](handoffs/2026-12-26-codex-field-tools.md).
+
+## OLED protection
+
+During sustained session capture, the foreground activity covers the display with black after 60 seconds. Tapping wakes the controls for another minute while capture continues. Device verification of screen brightness, touch and session continuity remains pending. See [the handoff](handoffs/2026-12-26-codex-oled-protection.md).
+
+## Infinix UI and hot-pixel checks
+
+On the Infinix X6873 (Android 16), Focus and Check replaced the two navigation rows below the preview. A test frame reported 2 s / ISO 800 from the HAL, and a second reported 1/4000 s / ISO 800. Auto sweep completed, but reported a weak focus peak on the test scene. Optical infinity and star focus still require a night-sky test. A controlled stack of ten RAWs detected 770 hot-pixel candidates with correction enabled. The originals were retained. See [the device handoff](handoffs/2026-12-26-codex-device-checks.md) for settings and limitations.
+
 ## Session panel motion
 
 Feature panels and session progress slide up from the bottom and close downward. Session actions use visible buttons, and the camera preview no longer repeats exposure values. The transition keeps the live camera texture outside a full-screen blur layer. Motion and touch behavior on Infinix remain unverified. See [the handoff](handoffs/2026-12-24-codex-session-panel-motion.md).

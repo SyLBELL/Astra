@@ -20,6 +20,8 @@ Saat memilih Focus atau Check, dua baris menu di bawah preview diganti panel ses
 
 Pilih Focus untuk melihat bantuan fokus. Auto sweep mencari posisi fokus melalui pengukuran, Infinity memilih posisi infinity, dan Reset menghapus riwayat penilaian fokus. Posisi infinity perlu diperiksa pada bintang nyata.
 
+Gulir pesan hasil Focus jika peringatan lebih panjang dari panel.
+
 Pilih Check untuk Test frame atau Linearity. Jika rekomendasi tersedia, Apply menerapkannya. Linearity memerlukan beberapa exposure dan waktu lebih lama.
 
 ## Gallery
@@ -68,6 +70,8 @@ Buka Sessions untuk melihat status, jumlah frame dan log. Sesi yang berjalan dap
 
 Untuk sesi panjang, perhatikan peringatan baterai, penyimpanan dan suhu. Pastikan perangkat tersedia selama pengambilan.
 
+Saat pengambilan berlangsung 60 detik, layar otomatis menjadi hitam untuk membantu melindungi OLED. Ketuk layar atau tekan Back untuk menampilkan kontrol selama satu menit lagi. Sesi tetap berjalan. Perlindungan berhenti ketika pengambilan selesai atau dijeda.
+
 ## Hardware profile
 
 Buka Hardware profile untuk melihat kemampuan kamera yang dilaporkan perangkat. Rescan membaca ulang profil dan Export report menyimpan laporan. Test RAW mengambil foto uji jika didukung.
@@ -75,6 +79,19 @@ Buka Hardware profile untuk melihat kemampuan kamera yang dilaporkan perangkat. 
 ## About
 
 Pilih About dari bar fitur untuk melihat identitas ASTRA dan informasi singkat aplikasi.
+
+## Field tools
+
+Buka Field tools dari bar fitur Camera. Tutup panel untuk menghentikan live preview dan mengurangi beban kamera.
+
+- **Night vision** meredupkan jendela aplikasi dan menggunakan warna merah. Matikan dari panel yang sama untuk kembali ke warna normal.
+- **Smart Capture Guard** dapat diaktifkan sebelum sesi. Dua frame berturut-turut dengan masalah serupa memicu peringatan. Pilihan pause menghentikan sementara sesi pada titik aman dan dapat dilanjutkan dari Sessions. Perubahan alami langit juga dapat memicu peringatan. JPEG tidak menyediakan pengukuran bintang atau HFR.
+- **Live stacking** menggabungkan sampel preview monokrom setiap dua detik dengan penyelarasan translasi. Perlu sedikitnya tiga bintang yang cocok. Reset preview untuk mulai ulang atau simpan PNG. Hasil ini beresolusi rendah dan tidak menggantikan hasil stacking RAW.
+- **Plate solving** memilih Solve current preview pada bidang bintang yang tajam. Hasil menampilkan koordinat J2000, rotasi, jumlah kecocokan dan RMS. Verifikasi dengan target yang dikenal. Bidang lebar yang terdistorsi atau terlalu sedikit bintang dapat gagal.
+- **Auto Star Focus** menjalankan sweep saat tidak ada sesi aktif dan kamera mendukung fokus manual. Arahkan ke beberapa bintang terang. Fokus awal dipulihkan jika pengukuran tidak cukup kuat.
+- **Target finder** memakai lokasi yang disimpan di Observatory dan sensor rotasi ponsel untuk memberi arahan relatif. Kalibrasikan kompas jauh dari logam. Arahan bersifat perkiraan.
+- **Dark frame library** menampilkan sesi dengan sedikitnya tiga dark RAW. Pilih set yang kompatibel di Stacking dan aktifkan penggunaan dark. Kamera, geometri, ISO dan exposure diperiksa. Suhu sensor tidak tercatat sehingga kecocokan termal belum dijamin.
+- **Session quality report** memilih sesi untuk melihat ringkasan frame, clipping, HFR, bintang dan peringatan yang tercatat. Pilih Export quality report untuk menyimpan teks. Nilai yang tidak diukur ditampilkan sebagai tidak tersedia.
 
 ## Catatan verifikasi
 
