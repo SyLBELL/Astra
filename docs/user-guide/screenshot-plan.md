@@ -8,8 +8,8 @@ Ambil setelah Infinix tersedia. Gunakan orientasi potret, hindari informasi loka
 | 02 | 02-overlays.png | Camera | Grid, Peak, Stars, Level, Lock terlihat |
 | 03 | 03-camera-controls.png | Camera controls | Dialog exposure dan white balance |
 | 04 | 04-countdown.png | Shoot | Hitung mundur aktif, batalkan jika perlu |
-| 05 | 05-focus.png | Focus | Bantuan fokus |
-| 06 | 06-check.png | Check | Tanpa menjalankan pengujian panjang |
+| 05 | 05-focus.png | Focus | Panel fokus menggantikan dua baris menu di bawah preview |
+| 06 | 06-check.png | Check | Panel Check di bawah preview, tanpa pengujian panjang |
 | 07 | 07-gallery.png | Gallery | Photos, folder Logs and reports dan isi kategori |
 | 08 | 08-long-expos.png | Long Expos | Preset dan pengaturan shutter singkat sesuai kemampuan kamera |
 | 09 | 09-observatory.png | Observatory | Night dan grafik |

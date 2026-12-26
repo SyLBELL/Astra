@@ -382,14 +382,7 @@ fun CameraScreen(
                                 )
                             }
                         }
-                        Mode.FOCUS -> FocusOverlay(focus, s.zoom, vm, Modifier.align(Alignment.BottomCenter), sessionActive) {
-                            changeFocus { it.copy(focusDiopters = 0f) }
-                            vm.resetPeak()
-                        }
-                        Mode.CHECK -> CheckOverlay(
-                            vm, check, busy = check.running || es.capturing, ready = es.ready,
-                            current = "${fmtShutter(s.exposureNs)}  ISO ${s.iso}", modifier = Modifier.align(Alignment.BottomCenter),
-                        )
+                        Mode.FOCUS, Mode.CHECK -> Unit
                     }
                     if (!sessionActive && !es.ready) {
                         Column(
@@ -457,32 +450,42 @@ fun CameraScreen(
                 }
             }
 
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                listOf(
-                    FeatureAction("Grid", showGrid) { showGrid = !showGrid },
-                    FeatureAction("Peak", showPeaking) { showPeaking = !showPeaking },
-                    FeatureAction("Stars", showStars) { showStars = !showStars; vm.setStarOverlay(showStars) },
-                    FeatureAction("Level", showLevel) { showLevel = !showLevel },
-                    FeatureAction(if (locked) "Locked" else "Lock", locked) { vm.toggleLock() },
-                ).forEach { action -> FeatureButton(action, Modifier.weight(1f), compact = true) }
-            }
-            FeatureNavigationBar(
-                actions = listOf(
-                    FeatureAction("Long Expos") { onNavigate(Screen.LONG_EXPOS) },
-                    FeatureAction("Star trail") { onNavigate(Screen.STARTRAIL) },
-                    FeatureAction("Timelapse") { onNavigate(Screen.TIMELAPSE) },
-                    FeatureAction("Sessions") { onNavigate(Screen.SESSIONS) },
-                    FeatureAction("Observatory") { onNavigate(Screen.OBSERVATORY) },
-                    FeatureAction("Camera controls") { onNavigate(Screen.CONTROLS) },
-                    FeatureAction("Hardware profiles") { onNavigate(Screen.HARDWARE) },
-                    FeatureAction("About") { onNavigate(Screen.ABOUT) },
+            when (mode) {
+                Mode.FOCUS -> FocusPanel(focus, s.zoom, vm, sessionActive) {
+                    changeFocus { it.copy(focusDiopters = 0f) }
+                    vm.resetPeak()
+                }
+                Mode.CHECK -> CheckPanel(vm, check, busy = check.running || es.capturing, ready = es.ready,
+                    current = "${fmtShutter(s.exposureNs)}  ISO ${s.iso}")
+                Mode.SHOOT -> {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        listOf(
+                            FeatureAction("Grid", showGrid) { showGrid = !showGrid },
+                            FeatureAction("Peak", showPeaking) { showPeaking = !showPeaking },
+                            FeatureAction("Stars", showStars) { showStars = !showStars; vm.setStarOverlay(showStars) },
+                            FeatureAction("Level", showLevel) { showLevel = !showLevel },
+                            FeatureAction(if (locked) "Locked" else "Lock", locked) { vm.toggleLock() },
+                        ).forEach { action -> FeatureButton(action, Modifier.weight(1f), compact = true) }
+                    }
+                    FeatureNavigationBar(
+                        actions = listOf(
+                            FeatureAction("Long Expos") { onNavigate(Screen.LONG_EXPOS) },
+                            FeatureAction("Star trail") { onNavigate(Screen.STARTRAIL) },
+                            FeatureAction("Timelapse") { onNavigate(Screen.TIMELAPSE) },
+                            FeatureAction("Sessions") { onNavigate(Screen.SESSIONS) },
+                            FeatureAction("Observatory") { onNavigate(Screen.OBSERVATORY) },
+                            FeatureAction("Camera controls") { onNavigate(Screen.CONTROLS) },
+                            FeatureAction("Hardware profiles") { onNavigate(Screen.HARDWARE) },
+                            FeatureAction("About") { onNavigate(Screen.ABOUT) },
 
-                ),
-            )
+                        ),
+                    )
+                }
+            }
         }
 
         // ============================================================ fixed-height control panel
@@ -655,74 +658,70 @@ private fun TileRow(
     }
 }
 
+/** Replaces the two navigation rows while a diagnostic mode is selected. */
 @Composable
-private fun FocusOverlay(f: FocusUi, zoom: Float, vm: CameraViewModel, modifier: Modifier, sessionActive: Boolean, onInfinity: () -> Unit) {
+private fun DiagnosticPanel(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
     Column(
-        modifier.fillMaxWidth().padding(8.dp).clip(RoundedCornerShape(10.dp))
-            .background(Color(0xCC000000)).padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Text(
-            buildString {
-                append("HFR ").append(f.hfrPx?.let { "%.1f px".format(it) } ?: "--")
-                append("  stars ").append(f.stars)
-                append("  zoom %.1fx".format(zoom))
-                f.bestDiopters?.let { append("  best %.3f D".format(it)) }
-            },
-            fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall,
-        )
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Canvas(Modifier.weight(1f).height(12.dp).clip(RoundedCornerShape(4.dp))) {
-                drawRect(Color(0xFF1E2029), size = size)
-                drawRect(
-                    when { f.quality >= 0.9f -> AstraColors.Ink; f.quality >= 0.6f -> AstraColors.Amber; else -> AstraColors.Red },
-                    size = Size(size.width * f.quality, size.height),
-                )
-            }
-            Sparkline(f.history, Modifier.width(100.dp).height(24.dp))
+        Modifier.fillMaxWidth().height(108.dp).padding(horizontal = 8.dp, vertical = 3.dp)
+            .clip(RoundedCornerShape(14.dp)).background(Color(0xE51C1F2A))
+            .padding(horizontal = 10.dp, vertical = 3.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) { content() }
+}
+
+@Composable
+private fun PanelAction(label: String, enabled: Boolean, onClick: () -> Unit, modifier: Modifier) {
+    OutlinedButton(
+        onClick = onClick, enabled = enabled, modifier = modifier,
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+    ) { Text(label, maxLines = 1, style = MaterialTheme.typography.labelMedium) }
+}
+
+@Composable
+private fun FocusPanel(f: FocusUi, zoom: Float, vm: CameraViewModel, sessionActive: Boolean, onInfinity: () -> Unit) {
+    DiagnosticPanel {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                "HFR ${f.hfrPx?.let { "%.1f".format(it) } ?: "--"} px · ${f.stars} stars · %.1fx".format(zoom),
+                Modifier.weight(1f), fontFamily = FontFamily.Monospace,
+                style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            Sparkline(f.history, Modifier.width(48.dp).height(18.dp))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(onClick = { vm.autoFocusSweep() }, enabled = !f.sweeping && !sessionActive, modifier = Modifier.weight(1f)) { Text("Auto sweep") }
-            OutlinedButton(onClick = onInfinity, enabled = !f.sweeping, modifier = Modifier.weight(1f)) { Text("Infinity") }
-            OutlinedButton(onClick = { vm.resetPeak() }, modifier = Modifier.weight(1f)) { Text("Reset") }
+            PanelAction("Auto sweep", !f.sweeping && !sessionActive, { vm.autoFocusSweep() }, Modifier.weight(1f))
+            PanelAction("Infinity", !f.sweeping, onInfinity, Modifier.weight(1f))
+            PanelAction("Reset", true, { vm.resetPeak() }, Modifier.weight(1f))
         }
         if (f.sweeping) LinearProgressIndicator(Modifier.fillMaxWidth())
-        Text(
-            f.message ?: "Aim at a bright star, planet or distant light. The bar shows sharpness against the best seen.",
+        else Text(
+            f.message ?: "Sharpness %.0f%% · best %s".format(f.quality * 100, f.bestDiopters?.let { "%.3f D".format(it) } ?: "--"),
             color = AstraColors.Dim, style = MaterialTheme.typography.labelSmall,
-            maxLines = 3, overflow = TextOverflow.Ellipsis,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
     }
 }
 
 @Composable
-private fun CheckOverlay(vm: CameraViewModel, ck: CheckUi, busy: Boolean, ready: Boolean, current: String, modifier: Modifier) {
-    Column(
-        modifier.fillMaxWidth().padding(8.dp).clip(RoundedCornerShape(10.dp))
-            .background(Color(0xCC000000)).padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Text("Uses the current setting: $current", color = AstraColors.Dim, style = MaterialTheme.typography.labelSmall)
+private fun CheckPanel(vm: CameraViewModel, ck: CheckUi, busy: Boolean, ready: Boolean, current: String) {
+    DiagnosticPanel {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(onClick = { vm.runExposureCheck() }, enabled = ready && !busy, modifier = Modifier.weight(1f)) { Text("Test frame") }
-            OutlinedButton(onClick = { vm.runLinearityTest() }, enabled = ready && !busy, modifier = Modifier.weight(1f)) { Text("Linearity") }
-            OutlinedButton(onClick = { vm.applyRecommendation() }, enabled = !busy && ck.recExposureNs != null, modifier = Modifier.weight(1f)) { Text("Apply") }
+            PanelAction("Test frame", ready && !busy, { vm.runExposureCheck() }, Modifier.weight(1f))
+            PanelAction("Linearity", ready && !busy, { vm.runLinearityTest() }, Modifier.weight(1f))
+            PanelAction("Apply", !busy && ck.recExposureNs != null, { vm.applyRecommendation() }, Modifier.weight(1f))
         }
-        if (ck.running) {
-            LinearProgressIndicator(Modifier.fillMaxWidth())
-            Text(ck.progress ?: "", color = AstraColors.Amber, style = MaterialTheme.typography.labelSmall)
-        }
-        Column(Modifier.heightIn(max = 170.dp).verticalScroll(rememberScrollState())) {
-            if (ck.lines.isEmpty() && !ck.running) {
-                Text(
-                    "Test frame: one RAW analysed for stars, focus, trailing, sky level, noise and clipping (aim at the night sky).\n" +
-                        "Linearity: 1 to 30 s frames (about 75 s) proving that long exposures are real (dim lit surface or sky glow).",
-                    color = AstraColors.Dim, style = MaterialTheme.typography.labelSmall,
-                )
-            }
-            ck.lines.forEach {
-                Text(it, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall)
-            }
+        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
+            Text(
+                if (ck.running) ck.progress.orEmpty() else "Current: $current",
+                color = if (ck.running) AstraColors.Amber else AstraColors.Dim,
+                style = MaterialTheme.typography.labelSmall,
+            )
+            if (ck.running) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (ck.lines.isEmpty() && !ck.running) Text(
+                "Test frame analyses one RAW. Linearity checks long exposures.",
+                color = AstraColors.Dim, style = MaterialTheme.typography.labelSmall,
+            )
+            ck.lines.forEach { Text(it, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall) }
         }
     }
 }
