@@ -16,7 +16,11 @@ Di bawah preview, ketuk Grid untuk garis komposisi, Peak untuk penanda ketajaman
 
 ## Focus dan Check
 
+Saat memilih Focus atau Check, dua baris menu di bawah preview diganti panel sesuai mode agar preview tetap terlihat. Pilih Shoot untuk mengembalikan menu Grid dan navigasi fitur.
+
 Pilih Focus untuk melihat bantuan fokus. Auto sweep mencari posisi fokus melalui pengukuran, Infinity memilih posisi infinity, dan Reset menghapus riwayat penilaian fokus. Posisi infinity perlu diperiksa pada bintang nyata.
+
+Gulir pesan hasil Focus jika peringatan lebih panjang dari panel.
 
 Pilih Check untuk Test frame atau Linearity. Jika rekomendasi tersedia, Apply menerapkannya. Linearity memerlukan beberapa exposure dan waktu lebih lama.
 
@@ -29,6 +33,8 @@ Log baru disimpan di Download/ASTRA experimental log/ dalam subfolder kategori. 
 ## Long Expos
 
 Buka Long Expos dari bar fitur. Pilih preset atau Custom, lalu atur Shutter, ISO, Interval, Frames dan Format. Pilih metode stacking untuk pemrosesan berikutnya. Bracketing menambahkan exposure −1 EV dan +1 EV pada setiap interval.
+
+Shutter dapat dipilih hingga 1/4000 detik apabila didukung Camera2. Gunakan tombol minus untuk durasi lebih singkat dan plus untuk durasi lebih panjang.
 
 Atur Darks, Bias dan Flats jika diperlukan. Darks dan bias membutuhkan lensa tertutup, sedangkan flats membutuhkan permukaan terang merata. Atur jadwal dan target, baca Check, lalu pilih Use Long Expos settings. Di Camera, tekan shutter utama untuk memulai. Overlay menampilkan jumlah frame, progres shutter, jeda antarframe, serta sisa waktu task. Exit sessions kembali ke pengambilan satu foto. Pemrosesan otomatis dapat diaktifkan.
 
@@ -46,7 +52,9 @@ Pada Build a startrail image, pilih sesi dan metode blend. Opsi stabilisasi, hot
 
 ## Timelapse
 
-Pilih Manual, Sunset to night, Night to sunrise atau Custom adaptive. Mode Manual memakai exposure tetap. Mode adaptif menyediakan batas exposure dan pilihan white balance. Atur interval, durasi, resolusi, frame rate dan codec video.
+Pilih Manual, Sunset to night, Night to sunrise, Custom adaptive atau Milky Way. Mode Manual memakai exposure tetap. Mode adaptif menyediakan batas exposure dan pilihan white balance. Atur interval, durasi, resolusi, frame rate dan codec video.
+
+Milky Way memakai batas shutter awal berdasarkan perkiraan optik jika tersedia, maksimal 8 detik, interval minimal 12 detik, white balance daylight dan penyesuaian exposure lambat. Atur fokus pada bintang terang sebelum mulai. Periksa hasil untuk jejak bintang dan clipping. Untuk grading lebih luas, aktifkan Keep RAW as well jika kamera mendukung RAW dan ruang cukup. Video saat ini dirender dari JPEG, sehingga opsi ini menyimpan DNG terpisah untuk grading eksternal.
 
 Use Timelapse settings kembali ke Camera. Tekan shutter utama untuk memulai dan melihat overlay progres. Render a video from captured frames dapat digunakan untuk sesi yang memiliki sedikitnya dua frame. Deflicker membantu meratakan perubahan terang antarfoto.
 
@@ -62,6 +70,8 @@ Buka Sessions untuk melihat status, jumlah frame dan log. Sesi yang berjalan dap
 
 Untuk sesi panjang, perhatikan peringatan baterai, penyimpanan dan suhu. Pastikan perangkat tersedia selama pengambilan.
 
+Saat pengambilan berlangsung 60 detik, layar otomatis menjadi hitam untuk membantu melindungi OLED. Ketuk layar atau tekan Back untuk menampilkan kontrol selama satu menit lagi. Sesi tetap berjalan. Perlindungan berhenti ketika pengambilan selesai atau dijeda.
+
 ## Hardware profile
 
 Buka Hardware profile untuk melihat kemampuan kamera yang dilaporkan perangkat. Rescan membaca ulang profil dan Export report menyimpan laporan. Test RAW mengambil foto uji jika didukung.
@@ -69,6 +79,19 @@ Buka Hardware profile untuk melihat kemampuan kamera yang dilaporkan perangkat. 
 ## About
 
 Pilih About dari bar fitur untuk melihat identitas ASTRA dan informasi singkat aplikasi.
+
+## Field tools
+
+Buka Field tools dari bar fitur Camera. Tutup panel untuk menghentikan live preview dan mengurangi beban kamera.
+
+- **Night vision** meredupkan jendela aplikasi dan menggunakan warna merah. Matikan dari panel yang sama untuk kembali ke warna normal.
+- **Smart Capture Guard** dapat diaktifkan sebelum sesi. Dua frame berturut-turut dengan masalah serupa memicu peringatan. Pilihan pause menghentikan sementara sesi pada titik aman dan dapat dilanjutkan dari Sessions. Perubahan alami langit juga dapat memicu peringatan. JPEG tidak menyediakan pengukuran bintang atau HFR.
+- **Live stacking** menggabungkan sampel preview monokrom setiap dua detik dengan penyelarasan translasi. Perlu sedikitnya tiga bintang yang cocok. Reset preview untuk mulai ulang atau simpan PNG. Hasil ini beresolusi rendah dan tidak menggantikan hasil stacking RAW.
+- **Plate solving** memilih Solve current preview pada bidang bintang yang tajam. Hasil menampilkan koordinat J2000, rotasi, jumlah kecocokan dan RMS. Verifikasi dengan target yang dikenal. Bidang lebar yang terdistorsi atau terlalu sedikit bintang dapat gagal.
+- **Auto Star Focus** menjalankan sweep saat tidak ada sesi aktif dan kamera mendukung fokus manual. Arahkan ke beberapa bintang terang. Fokus awal dipulihkan jika pengukuran tidak cukup kuat.
+- **Target finder** memakai lokasi yang disimpan di Observatory dan sensor rotasi ponsel untuk memberi arahan relatif. Kalibrasikan kompas jauh dari logam. Arahan bersifat perkiraan.
+- **Dark frame library** menampilkan sesi dengan sedikitnya tiga dark RAW. Pilih set yang kompatibel di Stacking dan aktifkan penggunaan dark. Kamera, geometri, ISO dan exposure diperiksa. Suhu sensor tidak tercatat sehingga kecocokan termal belum dijamin.
+- **Session quality report** memilih sesi untuk melihat ringkasan frame, clipping, HFR, bintang dan peringatan yang tercatat. Pilih Export quality report untuk menyimpan teks. Nilai yang tidak diukur ditampilkan sebagai tidak tersedia.
 
 ## Catatan verifikasi
 

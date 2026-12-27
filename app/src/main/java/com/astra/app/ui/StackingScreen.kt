@@ -14,6 +14,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import com.astra.app.field.DarkLibrary
+import com.astra.app.field.DarkSet
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.astra.app.PlanViewModel
@@ -23,6 +28,8 @@ import kotlin.math.max
 
 @Composable
 fun StackingScreen(vm: PlanViewModel, pv: ProcViewModel, onBack: () -> Unit, onGallery: () -> Unit) {
+    val ctx = LocalContext.current
+    val library by produceState(emptyList<DarkSet>()) { value=withContext(Dispatchers.IO) { DarkLibrary.entries(ctx) } }
     val sessions by vm.sessions.collectAsState()
     val proc by ProcessHub.state.collectAsState()
     val outs by remember(pv.selectedId) { pv.outputs(pv.selectedId) }.collectAsState(initial = emptyList())
@@ -66,6 +73,15 @@ fun StackingScreen(vm: PlanViewModel, pv: ProcViewModel, onBack: () -> Unit, onG
                 SwitchRow("Reject bad frames", o.rejectBad, "Drops clouded, trailed or badly registered frames") { pv.st = o.copy(rejectBad = it) }
                 SwitchRow("Hot pixel correction", o.hotPixel) { pv.st = o.copy(hotPixel = it) }
                 SwitchRow("Dark frame subtraction", o.useDark, "${pv.counts[1]} darks available (3 or more are used)") { pv.st = o.copy(useDark = it) }
+                if (o.useDark && library.isNotEmpty()) {
+                    OutlinedButton(onClick = { pv.st = o.copy(libraryDarkSessionId=0L) }) { Text(if (o.libraryDarkSessionId == 0L) "Selected: session darks" else "Use session darks") }
+                    library.forEach { d ->
+                        OutlinedButton(onClick = { pv.st = o.copy(libraryDarkSessionId=d.sessionId) }) {
+                            Text((if (o.libraryDarkSessionId == d.sessionId) "Selected: " else "Library: ") + "${d.name} · ISO ${d.frames.first().iso}")
+                        }
+                    }
+                    Text("Library selection is checked against camera, geometry, ISO and exposure before stacking.", color=AstraColors.Dim)
+                }
                 SwitchRow("Bias frames", o.useBias, "${pv.counts[3]} available") { pv.st = o.copy(useBias = it) }
                 SwitchRow("Flat field correction", o.useFlat, "${pv.counts[2]} available") { pv.st = o.copy(useFlat = it) }
                 SwitchRow("Remove background gradient", o.bgExtract, "Fits a smooth surface to the sky background and subtracts it") { pv.st = o.copy(bgExtract = it) }

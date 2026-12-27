@@ -452,6 +452,7 @@ class CameraEngine(private val context: Context, val cameraId: String) {
     }
 
     fun stop() {
+        com.astra.app.field.FieldPreview.stop()
         val t: HandlerThread?
         synchronized(this) { t = thread; thread = null; handler = null }
         if (t == null) return
@@ -938,7 +939,8 @@ class CameraEngine(private val context: Context, val cameraId: String) {
 
             var stars: List<Star> = emptyList()
             var energy = 0f
-            if (starDetection) {
+            val fieldSample = com.astra.app.field.FieldPreview.due()
+            if (starDetection || fieldSample) {
                 if (lumaBuf.size != w * h) lumaBuf = FloatArray(w * h)
                 var i = 0
                 for (yy in 0 until h) {
@@ -947,9 +949,15 @@ class CameraEngine(private val context: Context, val cameraId: String) {
                         lumaBuf[i++] = (buf.get(base + xx * ps).toInt() and 0xFF).toFloat()
                     }
                 }
-                val field = StarDetector.detect(lumaBuf, w, h, satLevel = 250f, minPeakAbove = 18f, maxStars = 30, radius = 6)
+                val field = StarDetector.detect(lumaBuf, w, h, satLevel = 250f, minPeakAbove = 18f, maxStars = 30, radius = 6, withEnergy = starDetection)
                 stars = field.stars
                 energy = field.energy
+            }
+            if (fieldSample) {
+                val pw = 256.coerceAtMost(w)
+                val ph = (pw * h / w).coerceAtLeast(1)
+                val pixels = IntArray(pw * ph) { i -> px((i % pw) * w / pw, (i / pw) * h / ph) }
+                com.astra.app.field.FieldPreview.submit(stars, w, h, pixels, pw, ph)
             }
             frameCounter++
             analysis.value = Analysis(

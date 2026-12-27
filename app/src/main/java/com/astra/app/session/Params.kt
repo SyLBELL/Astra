@@ -57,7 +57,7 @@ data class CalibParams(
 @Serializable
 data class TimelapseParams(
     val adaptive: Boolean,
-    val preset: String = "MANUAL",          // MANUAL | SUNSET_NIGHT | NIGHT_SUNRISE | CUSTOM
+    val preset: String = "MANUAL",          // MANUAL | SUNSET_NIGHT | NIGHT_SUNRISE | CUSTOM | MILKY_WAY
     val exposureNs: Long,
     val iso: Int,
     val focusDiopters: Float = 0f,

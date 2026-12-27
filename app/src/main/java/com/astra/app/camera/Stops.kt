@@ -18,6 +18,13 @@ object Stops {
     fun iso(lim: Limits): List<Int> =
         ISO.filter { it in lim.isoMin..lim.isoMax }.ifEmpty { listOf(lim.isoMin, lim.isoMax).distinct() }
 
+    /** Step from the current value even when a preset falls between listed stops. */
+    fun stepShutter(stops: List<Long>, current: Long, direction: Int): Long {
+        require(stops.isNotEmpty())
+        return if (direction < 0) stops.lastOrNull { it < current } ?: stops.first()
+        else stops.firstOrNull { it > current } ?: stops.last()
+    }
+
     fun nearestIdx(stops: List<Long>, v: Long): Int =
         stops.indices.minByOrNull { abs(ln(stops[it].toDouble() / v)) } ?: 0
 

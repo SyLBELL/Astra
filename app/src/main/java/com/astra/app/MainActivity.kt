@@ -54,7 +54,7 @@ import com.astra.app.ui.rememberStarter
 import com.astra.app.ui.FeatureSheet
 import com.astra.app.ui.CameraControlsScreen
 
-enum class Screen { CAMERA, GALLERY, HARDWARE, LONG_EXPOS, OBSERVATORY, SESSIONS, STACKING, STARTRAIL, TIMELAPSE, ABOUT, CONTROLS }
+enum class Screen { CAMERA, GALLERY, HARDWARE, LONG_EXPOS, OBSERVATORY, SESSIONS, STACKING, STARTRAIL, TIMELAPSE, ABOUT, CONTROLS, FIELD_TOOLS }
 enum class CaptureMode(val label: String) { LONG_EXPOS("Long Expos"), STARTRAIL("Star trail"), TIMELAPSE("Timelapse") }
 
 class MainActivity : ComponentActivity() {
@@ -70,6 +70,8 @@ class MainActivity : ComponentActivity() {
         installCrashLogger()
         setContent {
             AstraTheme {
+                Box(Modifier.fillMaxSize()) {
+                com.astra.app.ui.NightVisionBrightness(window)
                 val setupPrefs = remember { getSharedPreferences("permission_setup", MODE_PRIVATE) }
                 var setupDone by remember { mutableStateOf(setupPrefs.getBoolean("completed", false)) }
                 var showSetup by rememberSaveable { mutableStateOf(false) }
@@ -134,11 +136,13 @@ class MainActivity : ComponentActivity() {
                                 Screen.TIMELAPSE -> "Timelapse"
                                 Screen.ABOUT -> "About"
                                 Screen.CONTROLS -> "Camera controls"
+                                Screen.FIELD_TOOLS -> "Field tools"
                                 Screen.CAMERA -> "Camera"
                             }, onClose = { screen = Screen.CAMERA },
                         ) {
                         when (displayedScreen) {
                             Screen.CAMERA -> Unit
+                            Screen.FIELD_TOOLS -> com.astra.app.ui.FieldToolsScreen(cameraVm) { screen = Screen.CAMERA }
                             Screen.CONTROLS -> CameraControlsScreen(cameraVm, captureMode != null)
                             Screen.ABOUT -> AboutScreen(
                                 onBack = { screen = Screen.CAMERA },
@@ -193,6 +197,8 @@ class MainActivity : ComponentActivity() {
                             onClose = if (granted && setupDone) ({ showSetup = false }) else null,
                         )
                     }
+                }
+                com.astra.app.ui.OledProtection(window)
                 }
             }
         }

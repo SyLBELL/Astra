@@ -238,8 +238,17 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         return sample
     }
 
+    fun startStarFocus() {
+        if (SessionHub.running || !engine.limits.manualFocus) return
+        setMode(Mode.FOCUS)
+        viewModelScope.launch {
+            delay(1000)
+            autoFocusSweep(requireStars = true)
+        }
+    }
+
     /** Coarse sweep over the usable focus range, then a fine sweep around the best position. */
-    fun autoFocusSweep() {
+    fun autoFocusSweep(requireStars: Boolean = false) {
         if (_settings.value.focusLocked || !engine.limits.manualFocus) return
         if (sweepJob?.isActive == true || _mode.value != Mode.FOCUS) return
         sweepJob = viewModelScope.launch {
@@ -264,11 +273,18 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     sampleAt(maxD * i / 10f, log, "coarse")?.let { coarse.add(it) }
                 }
                 if (coarse.size < 4) {
+                    update(force = true) { it.copy(focusDiopters = st0.focusDiopters) }
                     outcome = "FAILED: too few frames (${coarse.size})"
                     _focus.update { it.copy(message = "Sweep failed: the camera returned too few frames.") }
                     return@launch
                 }
                 val useStars = coarse.count { it.hfr != null } * 10 >= coarse.size * 7
+                if (requireStars && !useStars) {
+                    update(force = true) { it.copy(focusDiopters = st0.focusDiopters) }
+                    outcome = "No reliable star measurements"
+                    _focus.update { it.copy(message = "Too few usable stars. Original focus restored.") }
+                    return@launch
+                }
                 log.log("Metric: ${if (useStars) "star HFR" else "image sharpness"} (HFR available in ${coarse.count { it.hfr != null }}/${coarse.size} coarse samples)")
                 fun value(s: FocusSample): Float = if (useStars) (s.hfr?.let { 1f / it } ?: 0f) else s.sharp
                 val c0 = coarse.maxByOrNull { value(it) }!!
@@ -284,6 +300,12 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 val sortedVals = all.map { value(it) }.sorted()
                 val median = sortedVals[sortedVals.size / 2]
                 val contrast = if (median > 0f) value(best) / median else 0f
+                if (requireStars && contrast < 1.2f) {
+                    update(force = true) { it.copy(focusDiopters = st0.focusDiopters) }
+                    outcome = "Weak star focus peak"
+                    _focus.update { it.copy(message = "Weak star focus peak. Original focus restored.") }
+                    return@launch
+                }
                 update(force = true) { it.copy(focusDiopters = best.d) }
                 resetPeak()
                 val noStars = !useStars

@@ -24,6 +24,7 @@ fun TimelapseScreen(vm: PlanViewModel, pv: ProcViewModel, onBack: () -> Unit, on
     val sessions by vm.sessions.collectAsState()
     val adaptive = vm.lMode != 0
     fun setMode(m: Int) {
+        if (m == 4) { vm.applyMilkyWayPreset(); return }
         vm.lMode = m
         when (m) {
             1 -> { vm.lExp = 4_000_000L.coerceAtLeast(vm.hw.expMinNs); vm.lIso = 100.coerceAtLeast(vm.hw.isoMin); vm.lExpMax = 4_000_000_000L; vm.lIsoMax = 3200; vm.lIntervalS = 12; vm.lDurationMin = 120 }
@@ -34,12 +35,13 @@ fun TimelapseScreen(vm: PlanViewModel, pv: ProcViewModel, onBack: () -> Unit, on
     }
     ScreenFrame("Timelapse", onBack) {
         Section("Mode") {
-            ChoiceRow(options = listOf("Manual", "Sunset to night", "Night to sunrise", "Custom adaptive"), selected = vm.lMode) { setMode(it) }
+            ChoiceRow(options = listOf("Manual", "Sunset to night", "Night to sunrise", "Custom adaptive", "Milky Way"), selected = vm.lMode) { setMode(it) }
             Text(
                 when (vm.lMode) {
                     1 -> "Follows sunset, golden hour, blue hour and the three twilights into the night. Exposure ramps smoothly."
                     2 -> "Follows the night into dawn: astronomical, nautical, civil twilight and sunrise."
                     3 -> "Adaptive ramp for any astro timelapse (for example the Milky Way): you set the limits."
+                    4 -> "Night-sky preset with a conservative shutter limit and slow exposure adjustments. Check focus on a bright star before starting."
                     else -> "Fixed exposure, ISO and interval."
                 }, color = AstraColors.Dim, style = MaterialTheme.typography.bodySmall)
         }
